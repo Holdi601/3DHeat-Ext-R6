@@ -427,7 +427,25 @@ def _feed(rec: Rec, by_event_id: dict[bytes, Player]) -> tuple[list[Event], str 
                 site = loc.replace("<br/>", ", ")
         p = body.find(SPAWN, p + 4)
     events.sort(key=lambda e: (e.tick if e.tick is not None else 1 << 40))
-    return events, site
+    return one_death(events), site
+
+
+def one_death(events: list[Event]) -> list[Event]:
+    """
+    A player dies once a round: the kill feed may say a death with no killer twice (the same line again in the
+    stream, as seen 0.8 s apart for a gadget death), or as well as the kill that names the killer. Kept: the kill,
+    else the first such death. Events in time order, as `_feed` sorts them.
+    """
+    killed = {e.other for e in events if e.kind == "kill" and e.other}
+    said: set[str] = set()
+    kept = []
+    for e in events:
+        if e.kind == "death" and e.player:
+            if e.player in killed or e.player in said:
+                continue
+            said.add(e.player)
+        kept.append(e)
+    return kept
 
 
 def uses(rec: Rec, players: list[Player]) -> list:

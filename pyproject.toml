@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "heat3d-ext-r6"
-version = "0.8.0"
+version = "0.8.1"
 description = "Rainbow Six Siege Match Replays (.rec) and the maps of your own install for the 3DHeat viewer"
 readme = "README.md"
 license = { text = "MIT" }

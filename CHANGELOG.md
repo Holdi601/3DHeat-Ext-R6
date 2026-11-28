@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1
+
+- A player dies once a round: a death the kill feed says twice (the same line again in the stream, seen 0.8 s
+  apart for a gadget death), or as well as the kill that names the killer, is one `death` row now (the kill's).
+  A match counted one death too many where this happened.
+
 ## 0.8.0
 
 Maps and replays in one program (was 3DHeat-Ext-R6-Maps).
