@@ -21,7 +21,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from . import __version__, callouts, catalog, game, impacts, items, sites
+from . import __version__, callouts, catalog, game, impacts, items, mapside, sites
 from .round import Round
 
 #: Columns from the catalogue on every row of a player (what they play and carry in the round).
@@ -54,7 +54,7 @@ HINTS = {
         "extra": ["event", "round", "roundTime", "clock", "phase", "side", "operator", *GEAR, *WEAPON, "pawn",
                   "track", "gadgetType", "other", "otherOperator", "headshot", "won", "matchWon", "roundEndReason", "site", "callout",
                   "teamAlive", "enemyAlive", "state_planted", "surface", "markKind", *BY, *USE, *USE_NUM, "inferred",
-                  "detail", "entity"],
+                  "detail", "entity", "mapSide", "mapSideFrom"],
     },
 }
 
@@ -506,7 +506,30 @@ def table(cols: dict[str, list]) -> pa.Table:
         vals = cols[c]
         arrays.append(pa.array([vals[i] for i in order], type=pa.string()).dictionary_encode())
         fields.append(pa.field(c, pa.dictionary(pa.int32(), pa.string())))
-    return pa.Table.from_arrays(arrays, schema=pa.schema(fields, metadata={"heat3d": json.dumps(HINTS)}))
+    t = pa.Table.from_arrays(arrays, schema=pa.schema(fields, metadata={"heat3d": json.dumps(HINTS)}))
+    # The side of the map each row's team plays this round, as the round states it (`side`: defence 1, attack 2;
+    # mapside.py, the same rule in every 3DHeat converter): the defenders have one number in every round.
+    return mapside.add_to_table(t, HINTS, declared="side")
+
+
+def side_check(t: pa.Table) -> dict[str, Any]:
+    """`selfCheck.mapSide` of the match document: rows per side, and per round which team index is side 1 and 2."""
+    side = t.column(mapside.SIDE).to_numpy()
+    rnd = t.column("round").to_numpy()
+    team = t.column("team").to_numpy()
+    per: dict[str, dict[str, Any]] = {}
+    one_each = True
+    for r in sorted(set(rnd.tolist())):
+        at = rnd == r
+        sides = {}
+        for s in (1, 2):
+            teams = sorted(set(team[at & (side == s)].tolist()))
+            sides[str(s)] = teams[0] if len(teams) == 1 else teams
+            one_each = one_each and len(teams) == 1
+        per[str(int(r))] = sides
+    return {"from": "declared", "rows": {"1": int((side == 1).sum()), "2": int((side == 2).sum()),
+                                         "unknown": int((side == 0).sum())},
+            "oneTeamEachSidePerRound": one_each, "teamOfSide": per}
 
 
 def _round_doc(r: Round, number: int, offset: float) -> dict[str, Any]:
@@ -587,7 +610,8 @@ def write(rounds: list[Round], folder: str | Path) -> Path:
             played.append((r.site, number, offset, offset + (r.seconds(end_tick) or 0.0)))
         offset += (r.seconds(end_tick) or 0.0) + 5.0
     data = folder / f"{name}.parquet"
-    pq.write_table(table(allc), data, compression="snappy", row_group_size=256_000)  # the viewer reads snappy
+    tab = table(allc)
+    pq.write_table(tab, data, compression="snappy", row_group_size=256_000)  # the viewer reads snappy
     if alle.get("tick"):
         ent_t = pa.table({
             "round": pa.array(np.asarray(alle["round"], dtype=np.int16)),
@@ -635,6 +659,7 @@ def write(rounds: list[Round], folder: str | Path) -> Path:
         "objectives": sites.objectives(h.get("worldid"), played, {k: sites.thin(v) for k, v in rooms.items()}),
         "callouts": sorted(rooms),
         "not_read": NOT_READ,
+        "selfCheck": {"mapSide": side_check(tab)},
     }
     (folder / f"{name}.match.json").write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
     return data

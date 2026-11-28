@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0
+
+- Every row says which side of the map its team plays in its round (`mapSide` 1 defence / 2 attack,
+  `mapSideFrom`): laid over each other the defenders always have the same number while the teams swap roles, the
+  same team assignment in Excel, Python or 3DHeat.
+- The match document's `selfCheck.mapSide`: rows per side, and per round which team index is side 1 and 2.
+
 ## 0.8.1
 
 - A player dies once a round: a death the kill feed says twice (the same line again in the stream, seen 0.8 s

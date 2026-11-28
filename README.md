@@ -174,6 +174,17 @@ empty outside named rooms), `track` (each object its own track: the body is
 the player's name, a drone or gadget `<player> drone|gadget <round>.<n>` in
 the order they appear), `inferred`, `detail`, `entity`.
 
+`mapSide` (int8) and `mapSideFrom` (string): the side of the map the row's
+team plays in its round, so that laid over each other the defenders always
+have the same number while the team indices (`team` 0/1, -1 none) change
+roles from round to round. `mapSide` is 1 for defence and 2 for attack, 0
+for a row of no team; `mapSideFrom` is `declared` (taken from the round's
+`side`, which the replay states) or `unknown` (`mapSide` 0). `team` stays as
+the game numbers it. The rule, the same in every 3DHeat converter:
+[map-side.md](https://github.com/Holdi601/3DHeat/blob/main/docs/map-side.md).
+The match document's `selfCheck.mapSide` counts the rows per side and names,
+per round, which team index is side 1 and side 2.
+
 `inferred` says how sure a worked-out value is, 0 to 1, empty where nothing
 was worked out: on attempts and reinforcements the player, on marks the
 shooter, on gadget rows the gadget's type.
