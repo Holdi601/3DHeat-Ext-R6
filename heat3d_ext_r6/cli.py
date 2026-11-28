@@ -12,8 +12,7 @@ A match is the folder of its rounds (`Match-<date>-<id>/...-R01.rec`); each
 becomes one `<match>.3dheat`. Zip bundles (the esports downloads) are read in
 place, without unpacking them to disk.
 
-The maps as 3D levels come from the separate tool heat3d-r6-maps
-(github.com/Holdi601/3DHeat-Ext-R6-Maps).
+The maps as 3D levels come from heat3d-r6-maps, part of the same program.
 """
 
 from __future__ import annotations
@@ -117,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] == ["layouts"]:
         if not argv[1:] or argv[1] in ("-h", "--help"):
             print("usage: heat3d-r6-replay layouts <levels folder>")
-            print("Each map's bomb sites as <level>.layouts.json beside the levels the R6 maps tool wrote there.")
+            print("Each map's bomb sites as <level>.layouts.json beside the levels heat3d-r6-maps wrote there.")
             return 0 if argv[1:] else 2
         from .layouts import write_all
 

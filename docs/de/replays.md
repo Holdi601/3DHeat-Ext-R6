@@ -3,7 +3,7 @@ title: "Replays"
 nav_order: 3
 lang: "de"
 source: replays.md
-source_hash: "358b28bf88ce"
+source_hash: "68bebd1eeef0"
 nav_exclude: true
 search_exclude: true
 ---
@@ -40,7 +40,7 @@ heat3d-r6-replay info "D:\Replays\Match-...\Match-...-R01.rec"              # wa
 
 1. Öffne den Viewer, wähle die `.3dheat`-Datei (**One file…**), dann **Load**.
 2. Die Heatmap aller Spieler erscheint. Ist das Level der Karte einmal geladen
-   (erstellt vom eigenen Werkzeug [3DHeat R6 Maps](https://github.com/Holdi601/3DHeat-Ext-R6-Maps)),
+   (erstellt von `heat3d-r6-maps` aus diesem Werkzeug, siehe [Karten](../map.md)),
    legt der Viewer es von selbst unter das Match.
 3. Der Reiter **Match** zeigt die Runden, Kills und die Anzeigetafel; die
    Wiedergabe spielt die Spieler als Figuren ab.

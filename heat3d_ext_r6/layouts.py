@@ -1,5 +1,5 @@
 """
-Each map's bomb sites as a 3DHeat layout, for the maps the R6 maps tool (3DHeat-Ext-R6Maps) wrote: one layout
+Each map's bomb sites as a 3DHeat layout, for the maps heat3d-r6-maps (maps/) wrote: one layout
 `bomb` with every site of the map, each site also a stage of its own (named by its two rooms), from the sites
 table (`sites.py`, `sites.json`: derived coordinates only).
 

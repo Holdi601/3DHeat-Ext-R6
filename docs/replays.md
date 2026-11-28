@@ -36,7 +36,7 @@ heat3d-r6-replay info "D:\Replays\Match-...\Match-...-R01.rec"              # wh
 
 1. Open the viewer and pick the `.3dheat` file (**One file…**), then **Load**.
 2. The heat of every player appears. With the map's level loaded once (made
-   by the separate tool [3DHeat R6 Maps](https://github.com/Holdi601/3DHeat-Ext-R6-Maps)),
+   by this tool's `heat3d-r6-maps`, see [Maps](map.md)),
    the viewer puts it under the match by itself.
 3. The **Match** tab has the rounds, kills and scoreboard; the replay plays
    the players as figures.
@@ -44,7 +44,7 @@ heat3d-r6-replay info "D:\Replays\Match-...\Match-...-R01.rec"              # wh
 ## Bomb sites on the maps
 
 `heat3d-r6-replay layouts <levels folder>` writes `<level>.layouts.json`
-beside each map the R6 maps tool wrote there: the map's bomb sites from the
+beside each map `heat3d-r6-maps` wrote there: the map's bomb sites from the
 sites table (derived coordinates only), all together and each site as a stage
 of its own. The viewer draws them on the map without a match loaded (Objectives
 panel, Tactics board). A map the table holds no site of is listed and skipped.

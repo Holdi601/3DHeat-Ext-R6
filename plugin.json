@@ -1,0 +1,106 @@
+{
+  "format": "3dheat-plugin",
+  "version": 1,
+  "id": "r6",
+  "name": "Rainbow Six Siege",
+  "kind": "game",
+  "what": "Your match replays, on the maps of your install",
+  "games": [
+    {
+      "id": "r6",
+      "name": "Rainbow Six Siege"
+    }
+  ],
+  "platforms": [
+    "windows-x64"
+  ],
+  "icon": "icon-64.png",
+  "programs": [
+    {
+      "id": "heat3d-r6",
+      "repo": "Holdi601/3DHeat-Ext-R6",
+      "verbs": {
+        "check": [
+          "--check",
+          "--json"
+        ],
+        "status": [
+          "status",
+          "--json"
+        ],
+        "extract": [
+          "extract",
+          "{maps}",
+          "--progress-json"
+        ],
+        "convert": [
+          "convert",
+          "{input}",
+          "-o",
+          "{out}"
+        ],
+        "info": [
+          "info",
+          "--json",
+          "{input}"
+        ]
+      }
+    }
+  ],
+  "capabilities": {
+    "maps": {
+      "program": "heat3d-r6"
+    },
+    "replays": {
+      "program": "heat3d-r6"
+    }
+  },
+  "replays": [
+    {
+      "game": "r6",
+      "format": "rec",
+      "patterns": [
+        "*.rec"
+      ],
+      "folders": [
+        "{steam:Tom Clancy's Rainbow Six Siege}/MatchReplay",
+        "{programfilesx86}/Ubisoft/Ubisoft Game Launcher/games/Tom Clancy's Rainbow Six Siege/MatchReplay"
+      ],
+      "converter": {
+        "names": [
+          "heat3d-r6-replay",
+          "heat3d-r6"
+        ],
+        "output": "parquet"
+      }
+    }
+  ],
+  "newContent": {
+    "verb": "status",
+    "everyHours": 6,
+    "whileGameClosed": true,
+    "autoExtract": [
+      "new"
+    ]
+  },
+  "requirements": [
+    {
+      "id": "game",
+      "label": "The game installed on this computer",
+      "auto": false
+    }
+  ],
+  "detect": {
+    "steam": [
+      "Tom Clancy's Rainbow Six Siege"
+    ],
+    "paths": [
+      "{programfilesx86}/Ubisoft/Ubisoft Game Launcher/games/Tom Clancy's Rainbow Six Siege"
+    ],
+    "processes": [
+      "RainbowSix.exe",
+      "RainbowSix_BE.exe",
+      "RainbowSix_Vulkan.exe"
+    ]
+  }
+}

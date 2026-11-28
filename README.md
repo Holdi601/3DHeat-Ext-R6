@@ -1,57 +1,87 @@
-# heat3d-r6-replay
+# heat3d-r6
 
-Rainbow Six Siege **Match Replays** (`.rec`, the game's "dissect" files, one a
-round) into the tables the [3DHeat](https://github.com/Holdi601/3DHeat) viewer
-reads: one `.3dheat` per match with every player's position tick by tick and
-the room they are in, their operator and loadout, their drones and gadgets,
-the kill feed with the weapon or gadget of each kill, every shot fired and
-reload, every use of an ability and every gadget thrown, placed, picked up or
-destroyed, every plant and defuse attempt (interrupted ones too), the
-reinforcements, the marks left on the
-level with who most likely made them, the bomb sites as the match's
-objectives and each round's result.
+Rainbow Six Siege for the [3DHeat](https://github.com/Holdi601/3DHeat) viewer,
+in one program (`heat3d-r6`) with two commands:
 
-Files only: the reader opens replay files on disk. It never touches the game,
-its memory or its anti-cheat.
+- **`heat3d-r6-replay`**: the **Match Replays** (`.rec`, the game's "dissect"
+  files, one a round) into the tables the viewer reads: one `.3dheat` per match
+  with every player's position tick by tick and the room they are in, their
+  operator and loadout, their drones and gadgets, the kill feed with the weapon
+  or gadget of each kill, every shot fired and reload, every use of an ability
+  and every gadget thrown, placed, picked up or destroyed, every plant and
+  defuse attempt (interrupted ones too), the reinforcements, the marks left on
+  the level with who most likely made them, the bomb sites as the match's
+  objectives and each round's result.
+- **`heat3d-r6-maps`**: reads **your own installation**, for interoperability
+  and personal analysis, and builds its maps as 3D levels: floors, stairs and
+  walls in the frame the match replays use, so the players' tracks stand on the
+  floors, with each breakable object (soft walls, hatches, barricades,
+  furniture) as its own part.
+
+Until 0.8.0 the maps were a separate tool,
+[3DHeat-Ext-R6-Maps](https://github.com/Holdi601/3DHeat-Ext-R6-Maps). Its
+command `heat3d-r6-maps` is part of this program now and works as before: the
+levels go to the same folder under the same names, so maps it built stay up to
+date, and the game folder chosen in its window is read when this program has
+none yet.
+
+Files only: the tool opens replay files and the game folder you name,
+read-only. It never starts or touches the game, its memory or its anti-cheat.
+
+Documentation: `docs/` (published as the project's site): before you start,
+replays, maps, terms, command reference.
 
 ## Notice
 
-Each game reader is its own small project with its own licence file,
-releases and issue tracker, so it can be installed, updated, maintained - or
-withdrawn on a rights holder's request - on its own, without affecting the
-viewer or the other tools.
-
-Not affiliated with or endorsed by Ubisoft; Rainbow Six Siege and all other
-trademarks belong to their owners. Meant for non-commercial, personal
-analysis. Rights holders: open an issue or get in touch through the GitHub
-profile; we respond within 48 hours and remove on request.
+- Each game reader is its own small project with its own licence file,
+  releases and issue tracker, so it can be installed, updated, maintained - or
+  withdrawn on a rights holder's request - on its own, without affecting the
+  viewer or the other tools.
+- Nothing from the game is shipped: no game assets, no game code, no DLLs.
+- Not affiliated with or endorsed by Ubisoft; Rainbow Six Siege and all other
+  trademarks belong to their owners.
+- The levels and the unpacked cache stay on your machine, for your personal
+  analysis. Do not share or redistribute them.
+- Meant for non-commercial, personal analysis. Do not use the tool's output
+  to train AI models.
+- Rights holders: open an issue or get in touch through the GitHub profile; we
+  respond within 48 hours and remove on request.
 
 ## The standalone program
 
 No Python needed: download `heat3d-r6-<version>-windows-x64.zip` from the
 [latest release](https://github.com/Holdi601/3DHeat-Ext-R6/releases/latest), check it against
 `SHA256SUMS`, unpack it and start `heat3d-r6.exe`. Its window asks for your game folder
-(*Choose folder...*; nothing is searched for), converts the matches in its `MatchReplay` folder (or any
-folder you pick) into `.3dheat` files, and asks before it updates itself. `heat3d-r6 --help` lists its
-commands (`heat3d-r6 heat3d-r6-replay ...` runs every command below). The 3DHeat app's Extractors panel
-can install and update it for you. See
+(*Choose folder...*; nothing is searched for) and says what is missing (the game folder, disk space,
+and for the maps the Oodle library from that installation). It converts the matches in its
+`MatchReplay` folder (or any folder you pick) into `.3dheat` files, lists the maps as new, changed by
+a game update, built by an older version or up to date, and builds the ones you pick into the 3DHeat
+levels folder. It asks before it updates itself. `heat3d-r6 --help` lists its commands
+(`heat3d-r6 heat3d-r6-replay ...` and `heat3d-r6 heat3d-r6-maps ...` run every command below).
+The 3DHeat app's Extractors panel can install and update it for you. See
 [Before you start](https://holdi601.github.io/3DHeat-Ext-R6/before-you-start.html).
 
 The window walks through four steps (find the game, choose, work, done) in the 3DHeat look, dark or light. On Windows the program opens only its window, with no console window; in a terminal it prints as usual, and `heat3d-r6-cli.cmd` in the same folder makes the terminal wait for it and pass on its exit code.
 
 Replays from the command line: `heat3d-r6 convert <replay>... -o <folder> [--progress-json]` converts them (one JSON line per replay with `--progress-json`), and `heat3d-r6 info <replay> --json` prints what a replay says about its match (map, mode, date, length, players, teams, result, game version), read from its header without converting it. The 3DHeat Library uses both.
 
+Maps from the command line: `heat3d-r6 status --json` reports each map's state (new, changed, outdated, current), `heat3d-r6 extract [--new] [--changed] [--outdated] [--all] [MAP...] [--progress-json]` builds them, and `heat3d-r6 --check --json` says what is found and missing. Each built map is recorded in `<levels>/r6siege/.heat3d-extract.json`.
+
 ## Quick start for new users (Python)
 
 You need: Windows, [Python](https://www.python.org/downloads/) 3.10 or later
 ("Add python.exe to PATH" ticked in its installer), and Match Replays: Siege
 keeps your last matches in the `MatchReplay` folder inside its game folder. The tool does not
-search for it: you give the game folder. No Git is needed.
+search for it: you give the game folder. No Git is needed. For the maps also
+Rainbow Six Siege installed (the folder holding the game's `.forge` files), a
+64-bit `oo2core_9_win64.dll` (Oodle) from software you have installed (the tool
+includes none and looks for none: you give its path), and about 10 GB of free
+disk space for a cache.
 
 1. Install the tool (one line, in PowerShell or a command prompt):
 
    ```bash
-   python -m pip install https://github.com/Holdi601/3DHeat-Ext-R6/archive/refs/tags/v0.5.0.zip
+   python -m pip install https://github.com/Holdi601/3DHeat-Ext-R6/archive/refs/tags/v0.8.0.zip
    ```
 
 2. Convert your recent matches (or name match folders, `.rec` files or zips
@@ -61,17 +91,30 @@ search for it: you give the game folder. No Git is needed.
    heat3d-r6-replay --game "<your game folder>" -o matches
    ```
 
-3. The output is one `.3dheat` per match in the `-o` folder, e.g.
+   The output is one `.3dheat` per match in the `-o` folder, e.g.
    `matches\r6_Clubhouse_2026-01-02-20-15-00.3dheat` (5 to 20 MB).
-4. Open it in the [3DHeat viewer](https://github.com/Holdi601/3DHeat#quick-start):
+3. List the maps of your installation, then build all of them (or name some,
+   e.g. `map Clubhouse Bank ...`):
+
+   ```bash
+   heat3d-r6-maps map --list --game "<your game folder>"
+   heat3d-r6-maps map --all --game "<your game folder>" --out levels --oodle "<path to oo2core_9_win64.dll>"
+   ```
+
+   `HEAT3D_OODLE` can hold the Oodle path instead. The output is, per map,
+   `levels\r6_<Map>.glb` (the level, 30 to 70 MB) and `levels\r6_<Map>.json`
+   (what is in it) in the `--out` folder. The first run unpacks the game's
+   archives into `levels\.unpacked` (a few minutes, about 10 GB, resumable;
+   `--cache <folder>` puts it elsewhere): delete it when the levels are built.
+4. Open them in the [3DHeat viewer](https://github.com/Holdi601/3DHeat#quick-start):
    download the viewer (**Code -> Download ZIP**, unpack) and double-click
    `start.bat`; it offers to install [Node.js](https://nodejs.org/) when it is
    missing and opens Chrome or Edge at `http://127.0.0.1:5273`. There,
    **Source -> Files...**, pick the `.3dheat` (or drop it on the Source panel)
    and click **Load file**. The **Match** tab has the rounds, kills and
-   scoreboard. For the real building under it, build the map with
-   [3DHeat-Ext-R6-Maps](https://github.com/Holdi601/3DHeat-Ext-R6-Maps) and
-   load its level once.
+   scoreboard. For the real building under it, **Background / level ->
+   3D model...** and pick `r6_<Map>.glb` once: the viewer keeps it in its level
+   library and from then on offers it for matches on that map.
 
 When a new release is out, the tool says so when it starts and offers to
 update itself (`python -m heat3d_ext_r6.update` does the same).
@@ -304,19 +347,82 @@ records were worked out here from the files. See `heat3d_ext_r6/rec.py`,
 
 ## Maps
 
-The maps as 3D levels, for these matches to stand on, come from the separate
-tool [3DHeat-Ext-R6-Maps](https://github.com/Holdi601/3DHeat-Ext-R6-Maps)
-(`heat3d-r6-maps`), which builds them from your own installed game. Its levels
-name each breakable object by the same level-object id this reader gives a
-mark's `surface`, and the map version by the same world id.
+```
+heat3d-r6-maps map --all --game <your game folder> --out levels --oodle <path to oo2core_9_win64.dll>
+heat3d-r6-maps map Clubhouse Bank --game <folder> --out levels --oodle <dll>
+heat3d-r6-maps map --list --game <folder>
+heat3d-r6-maps check levels/r6_Clubhouse.glb matches/r6_Clubhouse_*.3dheat
+```
 
-Documentation: `docs/` (published as the project's site): before you start,
-replays, terms, command reference.
+`--game` is your installation's folder (the one holding the game's `.forge`
+files); `HEAT3D_R6_GAME` can hold it instead. Nothing is searched for.
+`map` unpacks the map archives (all of them, as maps share models), the mesh
+banks and the shared archives into a cache on your machine
+(`<out>/.unpacked`, about 10 GB, resumable) and writes per map
+`r6_<Map>.glb` and `r6_<Map>.json`. `<out>/map.log` keeps a line per map;
+`<out>/MAPS.DONE` marks a finished `--all` run; existing levels are skipped
+unless `--force`.
+
+**Load it in the viewer:** Background / level -> 3D model... -> pick
+`r6_<Map>.glb` once. The viewer keeps it in its local level library (in the
+browser, on this computer) and from then on offers it for matches on that map
+version.
+
+The levels name each breakable object by the same level-object id the replay
+reader gives a mark's `surface`, and the map version by the same world id.
+
+### The level
+
+- Every placed mesh in the replays' own frame (metres, Z up; the `.glb` holds
+  `(x, z, y)`, the way the viewer draws R6 tables).
+- Parts: `ground:r6 <Map> @<world id>` (surfaces facing up),
+  `structure:r6 <Map> @<world id>` (the rest), each breakable object
+  `... breakable <level-object id>` (the id a converted match gives a bullet
+  mark's `surface`), and the wide untextured ground plates `... plate`.
+- The world id is the replays' `worldid`; it changes when a map is reworked.
+- Detailed props are simplified (`--full` keeps them exact); the building and
+  the breakables keep their exact geometry.
+- The `.json`: the map, its world id and archive, counts, and every breakable
+  with its id, bounds and a rough shape (`wall`, `floor`, `object`).
+
+### Oodle
+
+The game's archives are Oodle-compressed. This tool includes no Oodle library,
+links to none and searches for none: pass the path of an `oo2core_9_win64.dll`
+from software you have installed (`--oodle`, or `HEAT3D_OODLE`). The standalone
+program also takes one from the game folder you chose, when it is there. It is used
+where it is and never copied. The replays do not need it. See `LICENSES.md`.
+
+### How the archives are read
+
+`maps/forge.py`, `maps/level.py`: the file table at the start of an archive is
+not read. Every entry starts on a 4 KB boundary with a block
+(`37 aa fb 57 99 fa 15 10`), so entries are found by walking the data:
+
+```
+block    magic, version:u16, compression:u8, flags:u32, chunks:u32,
+         (uncompressed:u32, compressed:u32) per chunk,
+         then per chunk checksum:u32 and its bytes (stored when both sizes match)
+entry    a header block: count:u32, (id:u64, size:u32) per resource;
+         then data blocks holding the resources back to back
+mesh     int16 x, y, z, s per vertex (position = xyz * s / 32768), u16 triangles
+entity   kind, id, kind, a 4x4 world matrix, then components naming the meshes
+```
+
+For example, an entry with resources `0x11` (14 bytes) and `0x22` (6 bytes)
+is a header block of 28 bytes and a data block of 20.
+
+`unpack` writes the archives' resources as plain files on your machine (for
+development); `probe` looks inside them. `check` measures how far the players'
+feet are from the floors of a level.
+
+## Watcher
 
 The Watcher (3DHeat-Watcher) can later call this tool for new MatchReplay
 files as an optional step; not wired yet.
 
 ## Licence
 
-MIT. Replays and game files are not included and never committed; see
+MIT. The tool is meant for non-commercial, personal analysis. Replays, game
+files, levels and Oodle are not included and never committed; see
 `LICENSES.md`.

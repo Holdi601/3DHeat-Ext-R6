@@ -20,3 +20,4 @@ levels/
 .claude/
 *.jsonl
 dist-standalone/
+build/

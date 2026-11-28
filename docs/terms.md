@@ -29,7 +29,9 @@ the game folder. It works on files, after the match.
 |---|---|
 | read replay files, read-only | start, change or patch the game |
 | read the `MatchReplay` folder of the game folder you name | read the game's memory, its anti-cheat or its network traffic |
-| write matches on your machine | upload, publish or share anything |
+| read that game folder's archives, read-only, for the maps | read the archives' file tables: entries are found by walking the data |
+| load an Oodle library whose path you give, where it is | include, link to, download, look for or copy Oodle |
+| write matches and levels on your machine | upload, publish or share anything |
 
 ## Your matches
 
@@ -39,9 +41,17 @@ them.
 
 ## The maps
 
-Building the maps as 3D levels reads the game's own archives; that is the
-separate tool [3DHeat R6 Maps](https://github.com/Holdi601/3DHeat-Ext-R6-Maps),
-with its own Terms page.
+Building the maps as 3D levels (`heat3d-r6-maps`) reads the files of your own
+installation of Rainbow Six Siege, read-only, from the folder you name. The
+3DHeat viewer uses the levels to show your match replays on the map, for your
+personal analysis.
+
+The levels (`.glb`) and the unpacked cache are made of the game's geometry,
+which belongs to Ubisoft. Keep them on your machine for your personal
+analysis; do not share, publish, redistribute or sell them, and do not use
+them to train AI models. The 3DHeat viewer keeps a loaded level in its local
+library, in the browser on this computer; it has no way to upload or share
+one.
 
 ## Its own project
 
@@ -58,6 +68,7 @@ MIT (see `LICENSE`). What it reads and what it ships is listed in
 ## Notice and contact
 
 This project is not affiliated with or endorsed by Ubisoft. Rainbow Six Siege
-and related names and trademarks belong to their owners. Rights holders: open an issue at
+and related names and trademarks belong to their owners. The tool is meant
+for non-commercial use. Rights holders: open an issue at
 [github.com/Holdi601/3DHeat-Ext-R6/issues](https://github.com/Holdi601/3DHeat-Ext-R6/issues) -
 we respond quickly and remove anything on request.

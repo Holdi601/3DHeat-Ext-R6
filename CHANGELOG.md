@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.8.0
+
+Maps and replays in one program (was 3DHeat-Ext-R6-Maps).
+
+- The maps of your own installation as 3D levels, until now the separate tool 3DHeat-Ext-R6-Maps
+  (`heat3d-r6-maps` 0.3.0), are part of this program: one standalone program `heat3d-r6` converts the
+  Match Replays and builds the maps. Its window has both; `heat3d-r6 status --json`, `extract`
+  (`--new` / `--changed` / `--outdated` / `--all` / `<map>...`, `--progress-json`), `convert` and
+  `info` all run through it.
+- Both commands keep their names and work as before: `heat3d-r6-replay` and `heat3d-r6-maps` (installed
+  by pip, and as `heat3d-r6 heat3d-r6-replay ...` / `heat3d-r6 heat3d-r6-maps ...`).
+- Maps built by heat3d-r6-maps stay up to date: the same levels folder (`<levels>/r6siege`), the same file
+  names and the same output version. The game folder chosen in heat3d-r6-maps' window is read when this
+  program has none yet. Converted matches stay valid (the converter name and output are unchanged).
+- The Oodle library and the larger free-space need are asked for only of a folder that holds the map
+  archives; a folder with replays only needs neither.
+- `plugin.json`: the manifest 3DHeat's plugin manager reads (one program, `heat3d-r6`, for maps and
+  replays), packed beside the program with its icon.
+- Docs: one site and README for both (before you start, replays, maps, terms, command reference);
+  `LICENSES.md` with the maps' notes (Oodle, the game's archives, the levels).
+- The shared tool kit (window, command line, updates) synced to the newest version.
+
 ## 0.7.0
 
 - Its own icon: the 3DHeat cube with a text badge for its game (letters in 3DHeat's colours), as the
