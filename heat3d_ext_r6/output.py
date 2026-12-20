@@ -2,7 +2,8 @@
 What a match is written as: one Parquet table (`<match>.parquet`) of every
 player's operator, drones and gadgets tick by tick with the round's events
 standing on the rows, a match document (`<match>.match.json`) and a sidecar
-of every other moving object (`<match>.entities.parquet`), packed into
+of every other moving object no player owns (`<match>.entities.parquet`: debris, the observer's camera,
+doors' moving parts; positions checked as the players' are, `validate.py`), packed into
 `<match>.3dheat` (docs/container.md in the viewer).
 
 Siege's world: metres, Z up. The facing is the body's yaw: 0 degrees along
@@ -84,7 +85,8 @@ NOT_READ = [
     "did); which wall or hatch, and whether it was later breached, is not read",
     "barricades on doors and windows, walls and floors opened, hatches: a section with level objects, health "
     "values and positions holds them but is not decoded",
-    "camera use and doors: kept whole only as other objects' positions (entities)",
+    "camera use and doors: kept only as other objects' positions (entities: id, tick, checked position; what each "
+    "object is, is not read)",
     "online profile ids: read but kept out of the table and this document on purpose",
 ]
 

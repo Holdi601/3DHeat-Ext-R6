@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.10.0
+
+- Positions are read only where a packet carries one: the first field of a component that holds a position.
+  Before, a rotation (a quaternion such as (0.5, -0.5, -0.5)), an object's id ((8.6e-41, 0, 0)) and offsets
+  relative to what a gadget hangs on were written as positions too: 3DHeat drew placed gadgets flying to the
+  map's corner and back and drones sliding across the map.
+- Every position is checked (`validate.py`): inside the map (the bodies' extent, 25 m around, 12 m up and down)
+  and on the object's own track (a sample or a short run that leaves faster than the kind of thing moves and
+  comes back is dropped). Measured on 2024, 2025 and 2026 matches: jumps over 10 m of gadgets 428 -> 1, drones
+  56 -> 2, bodies 38 -> 0; the ones left are gadgets picked up and drones coming back after seconds.
+- An object none of whose positions is a place is no longer one of a player's things.
+- The `entities` sidecar holds the checked positions of the objects no player owns (debris, the observer's
+  camera, doors' moving parts), no longer ids and rotations read as positions.
+
 ## 0.9.0
 
 - Every row says which side of the map its team plays in its round (`mapSide` 1 defence / 2 attack,

@@ -158,8 +158,17 @@ under the match by itself.
 | shots, reloads, ability and gadget uses | the item tree of the snapshot and the event section (`items.py`): each carried item's slot holds its ammunition (rounds in the magazine, in all, reloading), its charges left, and one object per charge of a deployable (carried, out, gone) | `shot` (rounds fired in that tick), `reload`, `ability_use`, `gadget_deploy`, `gadget_destroyed`, `gadget_pickup`, at the user's position; a thrown or placed gadget's object, where one appears as it is used, gives where it came to rest |
 | marks on the level (bullet holes and the like) | a tick-indexed section of records (`impacts.py`) | exact position, the level object it sits on, the mark's kind; the shooter where one player faced the mark as it appeared (`byPlayer`, with a confidence) |
 
-Every other moving object (doors, debris...) goes to the `entities` sidecar
-with its id, tick and position.
+Every other moving object no player owns (debris and dropped pieces, the
+observer's camera, doors' moving parts) goes to the `entities` sidecar with
+its id, tick and position. Its positions are read and checked the way the
+players' are; what each object is, is not read.
+
+Every position is one the packet says is a position (the first field of a
+component that holds one; a rotation or an id is never read as a place), and
+one that is a place: inside the map (the bodies' extent, widened) and on the
+object's own track (a sample, or a short run of them, that leaves faster than
+that kind of thing moves and comes back is dropped, `validate.py`). A placed
+gadget that is picked up and put down elsewhere jumps; it never flies.
 
 ## Columns
 
