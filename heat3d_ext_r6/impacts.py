@@ -95,6 +95,29 @@ def read(rec: Rec) -> list[Impact]:
     return out
 
 
+#: A mark that appears this many ticks after a shot (or up to `SHOT_AFTER` before it is counted) is the shot's.
+SHOT_BEFORE = 25  # about 0.7 s
+SHOT_AFTER = 5
+#: The class of a mark (`markClass`): a bullet hole where a shot was just fired, else another mark (an explosion's,
+#: a melee hit's, one whose shot the item tree did not count).
+BULLET, OTHER = "bullet hole", "other"
+
+
+def classify(marks: list[Impact], shot_ticks: list[int]) -> list[str]:
+    """
+    Per mark its class: `BULLET` where any player fired within `SHOT_BEFORE` ticks before it (or `SHOT_AFTER`
+    after: a shot is counted from the ammunition, which can trail the hole by a tick or two), else `OTHER`.
+    Measured on a 2026 match: 98-100 % of the marks of every frequent kind follow a shot that closely; the
+    kinds are the materials' bullet holes.
+    """
+    ticks = sorted(shot_ticks)
+    out = []
+    for m in marks:
+        i = bisect.bisect_left(ticks, m.tick - SHOT_BEFORE)
+        out.append(BULLET if i < len(ticks) and ticks[i] <= m.tick + SHOT_AFTER else OTHER)
+    return out
+
+
 #: How far off the body's heading a mark may be and still be the player's: degrees, or metres to the side.
 AIM_DEG = 2.0
 AIM_SIDE = 0.4

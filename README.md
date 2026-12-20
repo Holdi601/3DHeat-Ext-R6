@@ -236,7 +236,9 @@ or gadget / ability), `weaponSlot` (primary, secondary, gadget, ability),
 `other` (the victim or killer), `otherOperator`, `headshot`.
 
 Mark rows (`event` = `impact`, `pawn` = `mark`, no player): `surface` (the
-level object's id; `entity` holds it too), `markKind`, `callout`, and who
+level object's id; `entity` holds it too), `markKind` (the mark's type id),
+`markClass` (`bullet hole` where a shot was fired within 0.7 s before it, else
+`other`), `callout`, and who
 most likely made it: `byPlayer`, `byOperator`, `inferred` (the confidence),
 and `byItem` / `byItemClass` where that player's kill within 1.5 s names the
 weapon. The shooter is the player facing the mark as it appeared (heading

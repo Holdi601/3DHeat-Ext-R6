@@ -143,3 +143,11 @@ def test_round_reads_only_position_fields(tmp_path):
     rd = rnd.read_round(rec.read(f))
     assert [t[0] for t in rd.tracks[0xF0190001]] == [1, 3, 4]
     assert all(t[1] < -59 for t in rd.tracks[0xF0190001])
+
+
+def test_mark_class_by_shots():
+    from heat3d_ext_r6 import impacts
+    m = lambda t: impacts.Impact(t, 1, 2, -60.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0)  # noqa: E731
+    marks = [m(100), m(120), m(400), m(98)]
+    assert impacts.classify(marks, [90, 101]) == ["bullet hole", "bullet hole", "other", "bullet hole"]
+    assert impacts.classify(marks, []) == ["other"] * 4

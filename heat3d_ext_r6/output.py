@@ -57,8 +57,8 @@ HINTS = {
         "lookMode": "vector", "dirX": "dirX", "dirY": "dirY", "dirZ": "dirZ",
         "extra": ["event", "round", "roundTime", "clock", "phase", "side", "operator", *GEAR, *WEAPON, "pawn",
                   "track", "gadgetType", "other", "otherOperator", "headshot", "won", "matchWon", "roundEndReason", "site", "callout",
-                  "teamAlive", "enemyAlive", "state_planted", "surface", "markKind", *BY, *USE, *USE_NUM, "inferred",
-                  "detail", "entity", "mapSide", "mapSideFrom", *UNIT, "unitRemoved"],
+                  "teamAlive", "enemyAlive", "state_planted", "surface", "markKind", "markClass", *BY, *USE, *USE_NUM,
+                  "inferred", "detail", "entity", "mapSide", "mapSideFrom", *UNIT, "unitRemoved"],
     },
 }
 
@@ -66,7 +66,8 @@ FLOAT32 = ("x", "y", "z", "yaw", "dirX", "dirY", "dirZ", "roundTime", "clock", "
            "teamAlive", "enemyAlive", "state_planted", "inferred", *USE_NUM, "unitRemoved")
 INT16 = ("team", "round")
 STRINGS = ("match", "player", "track", "teamName", "side", "operator", *GEAR, *WEAPON, "event", "pawn", "gadgetType", "other",
-           "otherOperator", "phase", "site", "callout", "roundEndReason", "surface", "markKind", *BY, *USE, "detail", *UNIT)
+           "otherOperator", "phase", "site", "callout", "roundEndReason", "surface", "markKind", "markClass", *BY, *USE,
+           "detail", *UNIT)
 
 #: How a kind of object's samples are named in `event`: only the body is the player's position.
 EVENT_OF = {"operator": "position", "drone": "drone", "gadget": "gadget"}
@@ -258,7 +259,7 @@ def _rows(r: Round, number: int, offset: float, match: str,
             normal: tuple[float, float, float] | None = None, mark=None, callout: str = "",
             inferred: float = float("nan"), by: tuple[str, str, str, str] | None = None, track: str = "",
             gadget: str = "", use: items.Use | None = None,
-            placed: tuple[float, float, float] | None = None) -> None:
+            placed: tuple[float, float, float] | None = None, mark_class: str = "") -> None:
         sec = r.seconds(tick) or 0.0
         h = math.radians(yaw) if math.isfinite(yaw) else float("nan")
         cols["time"].append(offset + sec)
@@ -305,6 +306,7 @@ def _rows(r: Round, number: int, offset: float, match: str,
         cols["site"].append(r.site or "")
         cols["surface"].append(str(mark.surface) if mark is not None else "")
         cols["markKind"].append(str(mark.kind) if mark is not None else "")
+        cols["markClass"].append(mark_class if mark is not None else "")
         cols["callout"].append(callout)
         cols["inferred"].append(inferred)
         cols["track"].append(track or (pl.name if pl is not None and pawn == "operator" else ""))
@@ -475,7 +477,8 @@ def _rows(r: Round, number: int, offset: float, match: str,
         if e.kind == "kill" and e.player and e.tick is not None:
             kills_by.setdefault(e.player, []).append((e.tick, e.item))
     near_ticks = 60  # about 1.5 s
-    for m, (who, conf) in zip(marks, impacts.attribute(marks, shooters)):
+    classes = impacts.classify(marks, [u.tick for u in r.uses if u.kind == "shot"])
+    for m, (who, conf), cls in zip(marks, impacts.attribute(marks, shooters), classes):
         by = None
         if who:
             item = next((it for t, it in kills_by.get(who, []) if abs(t - m.tick) <= near_ticks and it), None)
@@ -483,7 +486,7 @@ def _rows(r: Round, number: int, offset: float, match: str,
             kind = d.get("kind", "")
             by = (who, op_of.get(who, ""), name, d.get("class") or (kind if kind in ("gadget", "ability") else ""))
         add(m.tick, m.x, m.y, m.z, float("nan"), None, "impact", "mark", m.surface, mark=m,
-            callout=callout_near(m.x, m.y, m.z), inferred=conf, by=by)
+            callout=callout_near(m.x, m.y, m.z), inferred=conf, by=by, mark_class=cls)
 
     units.fill(cols, r.units, r.seconds, offset, kit)
     owned = {o for p in r.players for o in p.objects}
