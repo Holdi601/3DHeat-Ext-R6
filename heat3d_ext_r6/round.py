@@ -30,7 +30,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import callouts as callout_mod, catalog, game, items, loadout, validate
+from . import callouts as callout_mod, catalog, game, items, loadout, units as units_mod, validate
 from .rec import Rec, packets, position
 
 NAME = b"\x22\x07\x94\x9b\xdc"
@@ -111,6 +111,7 @@ class Round:
     callouts: dict = field(default_factory=dict)  # track object -> callouts.Timeline (`callouts.py`)
     uses: list = field(default_factory=list)  # shots, reloads, ability and gadget uses (`items.py`)
     dropped: dict = field(default_factory=dict)  # kind -> position samples dropped as no place (`validate.py`)
+    units: dict = field(default_factory=dict)  # object -> units.Unit: what each drone or gadget is, its life (`units.py`)
 
     def owner(self, obj: int) -> Player | None:
         for p in self.players:
@@ -465,6 +466,9 @@ def read_round(rec: Rec) -> Round:
     tracks = _tracks(rec)
     players = _players(rec)
     _link(rec, players, tracks)
+    # Each object's life and first full update; a drone-sized object is a drone however few its samples (`units.py`).
+    life = units_mod.lives(rec, {o for p in players for o in p.objects})
+    units_mod.drones(players, life)
     # Positions off the map or off the object's own track are no places (`validate.py`).
     dropped = validate.clean_tracks(tracks, {o: k for p in players for o, k in p.objects.items()})
     for p in players:  # an object none of whose positions was a place is not one of the player's things
@@ -505,6 +509,9 @@ def read_round(rec: Rec) -> Round:
     if len(roles) == 1:
         (t, r), = roles.items()
         roles[1 - t] = "defense" if r == "attack" else "attack"
+
+    # What each drone and gadget object is, by its own packets (`units.py`).
+    unit_of = units_mod.classify(players, life, roles)
 
     # Where everyone is, in callouts; then the plant and defuse attempts, with who made them.
     timelines = callout_mod.read(rec, players, tracks)
@@ -581,6 +588,7 @@ def read_round(rec: Rec) -> Round:
     r.callouts = timelines
     r.uses = uses(rec, players)
     r.dropped = dropped
+    r.units = unit_of
     return r
 
 

@@ -22,7 +22,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from . import __version__, callouts, catalog, game, impacts, items, mapside, sites
+from . import __version__, callouts, catalog, game, impacts, items, mapside, sites, units
 from .round import Round
 
 #: Columns from the catalogue on every row of a player (what they play and carry in the round).
@@ -36,6 +36,9 @@ USE = ("item", "itemClass")
 USE_NUM = ("count", "left", "placedX", "placedY", "placedZ")
 #: Who made a mark on the level, as worked out (`impacts.attribute`): player, operator, weapon, weapon class.
 BY = ("byPlayer", "byOperator", "byItem", "byItemClass")
+#: What a drone's or gadget's row is (`units.py`): drone | camera | pest | gadget, its type, its owner; with
+#: `unitRemoved`, the match second it left the game (destroyed, used up or picked up; NaN: there to the end).
+UNIT = ("unitKind", "unitType", "unitOwner")
 #: Round outcome words (`roundEndReason`) by the reader's win condition.
 REASONS = {"eliminated": "elimination", "defuser disabled": "defuser disabled",
            "defuser planted": "defuser detonated", "eliminated after plant": "elimination after plant",
@@ -55,15 +58,15 @@ HINTS = {
         "extra": ["event", "round", "roundTime", "clock", "phase", "side", "operator", *GEAR, *WEAPON, "pawn",
                   "track", "gadgetType", "other", "otherOperator", "headshot", "won", "matchWon", "roundEndReason", "site", "callout",
                   "teamAlive", "enemyAlive", "state_planted", "surface", "markKind", *BY, *USE, *USE_NUM, "inferred",
-                  "detail", "entity", "mapSide", "mapSideFrom"],
+                  "detail", "entity", "mapSide", "mapSideFrom", *UNIT, "unitRemoved"],
     },
 }
 
 FLOAT32 = ("x", "y", "z", "yaw", "dirX", "dirY", "dirZ", "roundTime", "clock", "headshot", "won", "matchWon",
-           "teamAlive", "enemyAlive", "state_planted", "inferred", *USE_NUM)
+           "teamAlive", "enemyAlive", "state_planted", "inferred", *USE_NUM, "unitRemoved")
 INT16 = ("team", "round")
 STRINGS = ("match", "player", "track", "teamName", "side", "operator", *GEAR, *WEAPON, "event", "pawn", "gadgetType", "other",
-           "otherOperator", "phase", "site", "callout", "roundEndReason", "surface", "markKind", *BY, *USE, "detail")
+           "otherOperator", "phase", "site", "callout", "roundEndReason", "surface", "markKind", *BY, *USE, "detail", *UNIT)
 
 #: How a kind of object's samples are named in `event`: only the body is the player's position.
 EVENT_OF = {"operator": "position", "drone": "drone", "gadget": "gadget"}
@@ -87,6 +90,8 @@ NOT_READ = [
     "values and positions holds them but is not decoded",
     "camera use and doors: kept only as other objects' positions (entities: id, tick, checked position; what each "
     "object is, is not read)",
+    "a drone taken over by Mozzie's pest: the drone keeps its first owner (`unitOwner`); why a unit left the game "
+    "(`unitRemoved`: destroyed, used up or picked up) is not told apart",
     "online profile ids: read but kept out of the table and this document on purpose",
 ]
 
@@ -480,6 +485,7 @@ def _rows(r: Round, number: int, offset: float, match: str,
         add(m.tick, m.x, m.y, m.z, float("nan"), None, "impact", "mark", m.surface, mark=m,
             callout=callout_near(m.x, m.y, m.z), inferred=conf, by=by)
 
+    units.fill(cols, r.units, r.seconds, offset, kit)
     owned = {o for p in r.players for o in p.objects}
     ent: dict[str, list] = {c: [] for c in ("round", "tick", "time", "entity", "flags", "bytes", "x", "y", "z")}
     for obj, track in r.tracks.items():

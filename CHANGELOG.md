@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11.0
+
+- Drones, cameras and pests as units: every drone's and gadget's rows say what it is (`unitKind`: drone, camera,
+  pest, gadget; `unitType`: drone, shock-drone, yokai, rce-ratero, kludge-drone, black-eye, evil-eye,
+  bulletproof-camera, argus, pest, or the gadget's name), whose it is (`unitOwner`) and when it left the game
+  (`unitRemoved`, match seconds; empty while it stayed to the end), all from the object's own packets: its first
+  full update has a mask and size of its type's own, a `63 73 85 fe` packet removes it.
+- The preparation phase's drones were in the table already (`event` drone, `phase` prep); drones with few samples
+  (one driven only briefly) were taken for gadgets and are drones now; Twitch's shock drones, Echo's Yokai,
+  Flores' RCE-Ratero and Maestro's Evil Eye are named as such (`gadgetType` too), not "Drone" or a grenade.
+- A gadget object that the use matching named after an ability its packets do not show (a Black Eye that was
+  Valkyrie's impact grenade) is named after its owner's secondary gadget.
+
 ## 0.10.0
 
 - Positions are read only where a packet carries one: the first field of a component that holds a position.

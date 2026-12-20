@@ -204,6 +204,26 @@ gadget and ability), told by how it moved: one that flew is the thrown one,
 one that stayed the placed one (`inferred` 0.6-0.7); where both are placed
 the two names are joined with ` / `.
 
+What each drone and gadget object is, from its own packets (`unitKind`,
+`unitType`, `unitOwner`, `unitRemoved`, empty on other rows):
+
+| `unitKind` | `unitType` | what |
+|---|---|---|
+| `drone` | `drone` | the throwable drone, from the preparation phase on |
+| `drone` | `shock-drone`, `yokai`, `rce-ratero`, `kludge-drone`, `ability-drone` | an operator's own drone (Twitch, Echo, Flores, Brava; another operator's) |
+| `camera` | `black-eye`, `evil-eye`, `bulletproof-camera`, `argus` | Valkyrie's, Maestro's, the secondary gadget, Zero's |
+| `pest` | `pest` | Mozzie's pest |
+| `gadget` | the gadget's name in lower case (`frag-grenade`...) | everything else |
+
+`unitOwner` is the player whose object it is (who deployed it), `unitRemoved`
+the match second it left the game (destroyed, used up or picked up; empty
+while it stayed to the end). Each object's first full update has a field
+mask and size of its type's own: the standard drone's is the one most
+attackers' drones share in the round, a drone-sized object of another kind
+is its owner's own drone or camera. A drone or camera so named also gets
+that name as `gadgetType`. Not in the file as read: who controls a drone
+after Mozzie's pest takes it over (it keeps its first owner), and health.
+
 What the player plays and carries in the round, on all of their rows:
 `operator`, `operatorRole`, `primary`, `primaryClass`, `secondary`,
 `secondaryClass`, `gadget`, `gadgetRole`, `ability`, `abilityRole` and
