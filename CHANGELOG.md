@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.0
+
+- Marks on the level say what they are: `markClass` is `bullet hole` where a player fired within 0.7 s before
+  the mark appeared, else `other`. Measured on a 2026 match: 98-100 % of the marks of every frequent kind follow
+  a shot that closely (the kinds are the materials' bullet holes); `markKind` keeps the game's type id.
+
 ## 0.11.0
 
 - Drones, cameras and pests as units: every drone's and gadget's rows say what it is (`unitKind`: drone, camera,
