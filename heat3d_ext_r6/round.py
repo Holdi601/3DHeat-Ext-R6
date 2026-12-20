@@ -30,8 +30,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import callouts as callout_mod, catalog, game, items, loadout
-from .rec import Rec, packets
+from . import callouts as callout_mod, catalog, game, items, loadout, validate
+from .rec import Rec, packets, position
 
 NAME = b"\x22\x07\x94\x9b\xdc"
 OPERATOR = b"\x40\xf2\x15\x04"
@@ -110,6 +110,7 @@ class Round:
     phase_names: list[str] = field(default_factory=list)
     callouts: dict = field(default_factory=dict)  # track object -> callouts.Timeline (`callouts.py`)
     uses: list = field(default_factory=list)  # shots, reloads, ability and gadget uses (`items.py`)
+    dropped: dict = field(default_factory=dict)  # kind -> position samples dropped as no place (`validate.py`)
 
     def owner(self, obj: int) -> Player | None:
         for p in self.players:
@@ -272,13 +273,10 @@ def _tracks(rec: Rec) -> dict[int, list[tuple[int, float, float, float, float, i
         if blk.section != 0:
             continue
         for obj, _aux, q, size in packets(rec, blk):
-            if size < 18 or body[q + 1 : q + 4] != b"\x73\x85\xfe" or not body[q + 4] & POSITION_FLAG:
+            pos = position(body, q, size)  # only an update's position field (`rec.position`)
+            if pos is None:
                 continue
-            x, y, z = unpack("<3f", body, q + 6)
-            if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)) or max(abs(x), abs(y), abs(z)) > 5000:
-                continue
-            if x == 0.0 and y == 0.0:  # an update relative to the object itself (0, 0, height), not a place
-                continue
+            x, y, z = pos
             yaw = float("nan")
             if size >= 38:
                 qz, qw = unpack("<2f", body, q + 30)
@@ -467,6 +465,10 @@ def read_round(rec: Rec) -> Round:
     tracks = _tracks(rec)
     players = _players(rec)
     _link(rec, players, tracks)
+    # Positions off the map or off the object's own track are no places (`validate.py`).
+    dropped = validate.clean_tracks(tracks, {o: k for p in players for o, k in p.objects.items()})
+    for p in players:  # an object none of whose positions was a place is not one of the player's things
+        p.objects = {o: k for o, k in p.objects.items() if o in tracks}
     anchors = _anchors(rec)
     events, site = _feed(rec, {p.event_id: p for p in players if p.event_id})
     # The phases by the clock they start with: the action phase starts near 3:00 (the longest),
@@ -578,6 +580,7 @@ def read_round(rec: Rec) -> Round:
     r.phase_names = names
     r.callouts = timelines
     r.uses = uses(rec, players)
+    r.dropped = dropped
     return r
 
 

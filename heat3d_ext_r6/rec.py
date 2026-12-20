@@ -26,6 +26,7 @@ implementation, no code of it is used.
 from __future__ import annotations
 
 import bisect
+import math
 import re
 import struct
 from dataclasses import dataclass, field
@@ -252,6 +253,51 @@ def read(path: str | Path) -> Rec:
     rec.sections, rec.blocks = _walk_sections(body, start)
     rec._starts = [b.start for b in rec.blocks]
     return rec
+
+
+#: An object's property update: `60 73 85 fe`, then a 16-bit field mask (low byte the fields, high byte the
+#: component they belong to). `61` creates an object (its id follows, no position), `62` spawns a thing at a
+#: transform of its own (position at byte 16), `63` (4 bytes) removes it.
+UPDATE = b"\x60\x73\x85\xfe"
+#: Field 0x80 of a component holds the first of its 16-byte fields at byte 6. Where the component is odd (bit
+#: 0x100 of the mask: components 1, 3, 5, 7 ...) that is the position (x, y, z, 0); in an even one it is a
+#: rotation (a quaternion, x, y, z, w) or no vector at all. Measured on Y11 rounds: odd components give positions
+#: on the object's own track, component 2 quaternions ((0.5, -0.5, -0.5, 0.5) and the like), 4, 6, 8 and up
+#: ids and counters (as floats: denormals such as 8.6e-41, or huge).
+FIELD_FIRST = 0x80
+COMPONENT_POSITION = 0x01
+#: Component 31 holds a world position, or one relative to the thing it is attached to (under a metre or two
+#: from 0, 0, 0): such a relative one is no place in the world.
+COMPONENT_ATTACHED = 0x1F
+ATTACHED_MIN = 1.5
+#: Floats closer to zero than this are not coordinates but bytes of something else (an id's high half).
+DENORMAL = 1e-30
+#: Siege's maps lie within a few hundred metres of the origin.
+POSITION_MAX = 5000.0
+
+
+def position(body: bytes, q: int, size: int) -> tuple[float, float, float] | None:
+    """
+    The position an object-stream packet carries (`packets` gives `q`, `size`), or None for a packet that has
+    none: not an update, not the position field, or numbers that are no position (see `UPDATE`).
+    """
+    if size < 18 or body[q : q + 4] != UPDATE:
+        return None
+    fields, component = body[q + 4], body[q + 5]
+    if not fields & FIELD_FIRST or not component & COMPONENT_POSITION:
+        return None
+    x, y, z = struct.unpack_from("<3f", body, q + 6)
+    if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+        return None
+    if max(abs(x), abs(y), abs(z)) > POSITION_MAX:
+        return None
+    if x == 0.0 and y == 0.0:  # an update relative to the object itself (0, 0, height), or parked below the map
+        return None
+    if any(c != 0.0 and abs(c) < DENORMAL for c in (x, y, z)):
+        return None
+    if component == COMPONENT_ATTACHED and math.sqrt(x * x + y * y + z * z) < ATTACHED_MIN:
+        return None
+    return x, y, z
 
 
 def packets(rec: Rec, block: Block):
