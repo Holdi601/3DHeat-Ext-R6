@@ -1,3 +1,3 @@
 """Rainbow Six Siege Match Replays (.rec) and the maps of your own install for the 3DHeat viewer."""
 
-__version__ = "0.16.1"
+__version__ = "0.17.0"

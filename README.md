@@ -227,6 +227,24 @@ is its owner's own drone or camera. A drone or camera so named also gets
 that name as `gadgetType`. Not in the file as read: who controls a drone
 after Mozzie's pest takes it over (it keeps its first owner), and health.
 
+How the player stands, on their position rows (columns and their meaning are the
+same in every 3DHeat converter:
+[stances.md](https://github.com/Holdi601/3DHeat/blob/main/docs/stances.md)):
+
+| column | what |
+|---|---|
+| `stance` | `stand`, `crouch` or `prone`: the one the player is in or changing to |
+| `crouch` | 0 to 1, how far down into the crouch the body is; a change takes about a third of a second |
+| `prone` | 0 to 1, how far down onto the ground the body is |
+| `lean` | -1 to 1, how far the body leans: -1 to the player's own left, 1 to the right. A lean that is set shows only while the player aims |
+| `aiming` | 0 to 1, how far the player is aiming down the sights |
+
+They come from the body's own updates. Where the fields lie changes with the
+seasons, so they are looked for in each recording by what they hold, and
+checked against each other (the stance byte against the body's height, the
+speeds of the three stances). A recording where they are not found has these
+columns empty. Checked on recordings of Y9S1, Y10S2 and Y11S1.
+
 What the player plays and carries in the round, on all of their rows:
 `operator`, `operatorRole`, `primary`, `primaryClass`, `secondary`,
 `secondaryClass`, `gadget`, `gadgetRole`, `ability`, `abilityRole` and
@@ -374,11 +392,7 @@ and damage, the fall of a barricade (every hit on it is read; it counts as
 down once it had taken what fells one, 3 blows or 20 bullets, or before
 somebody first went through it), holes and the
 places of reinforcements in 2024 recordings (their packets carry no ids of
-the level's parts), stance (standing,
-crouching, prone) and leaning (not found yet: the body's updates, the
-per-body state values of another section and the event section's
-per-player toggles were checked against the players' speeds, none
-separates), camera use. Online
+the level's parts), camera use. Online
 profile ids are read but kept out of the output on purpose.
 
 Found but not used: each team's count of each secondary gadget left

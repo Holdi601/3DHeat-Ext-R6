@@ -30,7 +30,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import callouts as callout_mod, catalog, damage, game, items, loadout, units as units_mod, validate
+from . import callouts as callout_mod, catalog, damage, game, items, loadout, stance as stance_mod, units as units_mod, validate
 from .rec import Rec, packets, position
 
 NAME = b"\x22\x07\x94\x9b\xdc"
@@ -116,6 +116,7 @@ class Round:
     life: dict = field(default_factory=dict)  # each player's object -> units.Life
     hits: list = field(default_factory=list)  # hits on the level (`damage.py`)
     fitted: list = field(default_factory=list)  # reinforcements and barricades (`damage.py`)
+    stances: dict = field(default_factory=dict)  # body object -> stance.Track: stance and lean per tick (`stance.py`)
 
     def owner(self, obj: int) -> Player | None:
         for p in self.players:
@@ -598,6 +599,10 @@ def read_round(rec: Rec) -> Round:
     r.units = unit_of
     r.life = life
     r.hits, r.fitted = hits, fitted
+    try:
+        r.stances = stance_mod.read(rec, {o for p in players for o, kind in p.objects.items() if kind == "operator"})
+    except Exception as e:  # noqa: BLE001  (a recording whose stances cannot be read has none; the round is written)
+        print(f"  round {number}: stances not read ({type(e).__name__}: {e})", file=sys.stderr)
     return r
 
 

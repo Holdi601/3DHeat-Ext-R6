@@ -22,7 +22,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from . import __version__, callouts, catalog, damage, game, impacts, items, mapside, sites, units
+from . import __version__, callouts, catalog, damage, game, impacts, items, mapside, sites, stance, units
 from .round import Round
 
 #: Columns from the catalogue on every row of a player (what they play and carry in the round).
@@ -39,6 +39,10 @@ BY = ("byPlayer", "byOperator", "byItem", "byItemClass")
 #: What a drone's or gadget's row is (`units.py`): drone | camera | pest | gadget, its type, its owner; with
 #: `unitRemoved`, the match second it left the game (destroyed, used up or picked up; NaN: there to the end).
 UNIT = ("unitKind", "unitType", "unitOwner")
+#: How a player holds themselves (`stance.py`), the names every 3DHeat converter uses: `crouch` how far down to a crouch
+#: (0-1), `prone` how far from there to lying on the belly (0-1), `lean` -1 to their left, 1 to their right, `aiming` how far the sights are up (0-1); `stance`
+#: the word for it. Empty where the recording's are not found.
+POSTURE = ("crouch", "prone", "lean", "aiming")
 #: Round outcome words (`roundEndReason`) by the reader's win condition.
 REASONS = {"eliminated": "elimination", "defuser disabled": "defuser disabled",
            "defuser planted": "defuser detonated", "eliminated after plant": "elimination after plant",
@@ -58,16 +62,16 @@ HINTS = {
         "extra": ["event", "round", "roundTime", "clock", "phase", "side", "operator", *GEAR, *WEAPON, "pawn",
                   "track", "gadgetType", "other", "otherOperator", "headshot", "won", "matchWon", "roundEndReason", "site", "callout",
                   "teamAlive", "enemyAlive", "state_planted", "surface", "markKind", "markClass", *BY, *USE, *USE_NUM,
-                  "inferred", "detail", "entity", "mapSide", "mapSideFrom", *UNIT, "unitRemoved"],
+                  "inferred", "detail", "entity", "mapSide", "mapSideFrom", *UNIT, "unitRemoved", "stance", *POSTURE],
     },
 }
 
 FLOAT32 = ("x", "y", "z", "yaw", "dirX", "dirY", "dirZ", "roundTime", "clock", "headshot", "won", "matchWon",
-           "teamAlive", "enemyAlive", "state_planted", "inferred", *USE_NUM, "unitRemoved")
+           "teamAlive", "enemyAlive", "state_planted", "inferred", *USE_NUM, "unitRemoved", *POSTURE)
 INT16 = ("team", "round")
 STRINGS = ("match", "player", "track", "teamName", "side", "operator", *GEAR, *WEAPON, "event", "pawn", "gadgetType", "other",
            "otherOperator", "phase", "site", "callout", "roundEndReason", "surface", "markKind", "markClass", *BY, *USE,
-           "detail", *UNIT)
+           "detail", *UNIT, "stance")
 
 #: How a kind of object's samples are named in `event`: only the body is the player's position.
 EVENT_OF = {"operator": "position", "drone": "drone", "gadget": "gadget"}
@@ -80,7 +84,6 @@ NOT_READ = [
     "owner's loadout and whether it flew (thrown) or stayed (placed), `inferred` the confidence, both names where "
     "that cannot tell",
     "a shot's direction and what it hit: the shots are counted from the ammunition (`shot` rows), not traced",
-    "stance (standing, crouching, prone) and leaning: not found in the body's updates",
     "who made a mark on the level: worked out from who faced it as it appeared (`byPlayer`, `inferred` the "
     "confidence); the weapon only where that player's kill in the same moment names it",
     "who planted or disabled the defuser in Y11 files: the player who stood still through it (`inferred` = 1)",
@@ -311,6 +314,11 @@ def _rows(r: Round, number: int, offset: float, match: str,
             inferred: float = float("nan"), by: tuple[str, str, str, str] | None = None, track: str = "",
             gadget: str = "", use: items.Use | None = None,
             placed: tuple[float, float, float] | None = None, mark_class: str = "") -> None:
+        held = r.stances.get(entity) if pawn == "operator" else None
+        level, lean, aiming = held.at(tick) if held else (float("nan"),) * 3
+        cols["stance"].append(stance.name_of(level))
+        cols["crouch"].append(level if level < 1 else level - level + 1), cols["prone"].append(level - 1 if level > 1 else level - level)
+        cols["lean"].append(lean), cols["aiming"].append(aiming)
         sec = r.seconds(tick) or 0.0
         h = math.radians(yaw) if math.isfinite(yaw) else float("nan")
         cols["time"].append(offset + sec)

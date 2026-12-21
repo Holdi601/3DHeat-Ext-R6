@@ -79,7 +79,8 @@ Where the thrown or placed object can be followed, `placedX`, `placedY`,
 `placedZ` give where it came to rest, and the gadget's own track is named
 after it.
 
-Stance (crouching, prone) and leaning are not in the tables yet.
+`stance`, `crouch`, `prone`, `lean` and `aiming` say how a player stands on each position
+row; `lean` is -1 to the player's own left, 1 to the right.
 
 A recording made by a player (not a spectator) may only hold what that
 player's game was told: enemies out of sight can be missing.

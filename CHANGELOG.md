@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.0
+
+- How a player stands is read: `stance` (stand, crouch, prone), `crouch` and `prone` (0 to 1, how far the body is on its
+  way), `lean` (-1 the player's own left, 1 right), `aiming` (0 to 1), on every position row. The fields lie elsewhere in every season, so
+  they are looked for in each recording by what they hold and left empty where they are not found.
+
 ## 0.16.1
 
 - Levels: windows, doors and drone hatches are open once their barricade is gone, and a hole in a soft wall can be
