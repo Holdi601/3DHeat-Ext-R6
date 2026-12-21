@@ -62,6 +62,7 @@ the 3DHeat viewer.
     heat3d-r6-maps map --all --game <your game folder> --out <folder> --oodle <path to oo2core_9_win64.dll>
     heat3d-r6-maps map Clubhouse Bank --game <folder> --out <folder> --oodle <dll>
     heat3d-r6-maps map --list --game <folder>
+    heat3d-r6-maps models --cache <unpacked folder> --out <folder>  the operators' looks as a model pack
     heat3d-r6-maps check <level.glb> <match.3dheat>...      tracks against a level
     heat3d-r6-maps unpack --game <folder> --out <folder>    the archives as plain files (development)
     heat3d-r6-maps probe walk|entry|types|index|refs ...    looking inside the archives (development)
@@ -79,7 +80,7 @@ for your personal analysis: do not share or redistribute them.
 ```text
 usage: heat3d-r6-maps map [-h] [--all] [--out OUT] [--oodle OODLE] [--game GAME]
                           [--cache CACHE] [--unpacked UNPACKED] [--force] [--list]
-                          [--full]
+                          [--detail {instanced,props,full}] [--full]
                           [maps ...]
 
 heat3d-r6-maps map: your own Siege installation's maps as 3D levels for the
@@ -119,21 +120,27 @@ The levels stay on your machine, for your own analysis: do not share or
 redistribute them.
 
 positional arguments:
-  maps                 map names (Clubhouse, Bank, ...); none with --all
+  maps                  map names (Clubhouse, Bank, ...); none with --all
 
 options:
-  -h, --help           show this help message and exit
-  --all                all maps of your installation
-  --out OUT            where the levels go (on your machine)
-  --oodle OODLE        path of an oo2core_9_win64.dll from software you have installed
-                       (or set HEAT3D_OODLE)
-  --game GAME          your Rainbow Six Siege installation's folder (or set
-                       HEAT3D_R6_GAME)
-  --cache CACHE        where the archives are unpacked (default: <out>/.unpacked)
-  --unpacked UNPACKED  use archives unpacked earlier (`unpack`) instead of unpacking
-  --force              rebuild levels that exist already
-  --list               list the maps found and stop
-  --full               keep detailed props exact too (heavier to draw)
+  -h, --help            show this help message and exit
+  --all                 all maps of your installation
+  --out OUT             where the levels go (on your machine)
+  --oodle OODLE         path of an oo2core_9_win64.dll from software you have
+                        installed (or set HEAT3D_OODLE)
+  --game GAME           your Rainbow Six Siege installation's folder (or set
+                        HEAT3D_R6_GAME)
+  --cache CACHE         where the archives are unpacked (default: <out>/.unpacked)
+  --unpacked UNPACKED   use archives unpacked earlier (`unpack`) instead of unpacking
+  --force               rebuild levels that exist already
+  --list                list the maps found and stop
+  --detail {instanced,props,full}
+                        instanced (default): every mesh exact, props once in each of
+                        the game's levels of detail, every copy an instance the viewer
+                        draws at the level its distance asks for; props: detailed
+                        props replaced by a lighter shape; full: every mesh exact,
+                        melted in
+  --full                the same as --detail full
 ```
 
 ## `heat3d-r6-maps unpack`
@@ -217,10 +224,10 @@ Part names of the synthetic test level (`<Map>` Clubhouse, made-up ids):
 
 - `ground:r6 Clubhouse @403726925825`
 - `ground:r6 Clubhouse @403726925825 plate`
-- `structure:r6 Clubhouse @403726925825 breakable 770`
+- `structure:r6 Clubhouse @403726925825 breakable 5243650`
 
 ### `r6_<Map>.json`
 
-Top-level keys: `game`, `map`, `world_id`, `archive`, `converter`, `frame`, `parts`, `placements`, `skipped_far`, `skipped_broken`, `removed` (what is left out, by class: `engine helper`, `volume` and `template`, never shown by the game; `wall block`, the solid blocks in the walls' openings and inside soft walls, never shown either; `dressing on a soft wall`, what is glued flat on a soft wall or floor and would close its holes; `site object`, the bombs and containers of every site at once; `rock in the building`, rocks of the surroundings cut off at the building; `fragment`, the pieces a whole breakable object breaks into; `placed twice`), `sheets`, `ground_triangles`, `structure_triangles`, `breakable_parts`, `simplified_meshes`, `triangles_before_simplifying`, `plates`, `glass_triangles` (window panes and lamp covers, see-through), `unique_meshes`, `detail`, `breakables`, `bytes`, `seconds`.
+Top-level keys: `game`, `map`, `world_id`, `archive`, `converter`, `frame`, `parts`, `placements`, `skipped_far`, `skipped_broken`, `ground_triangles`, `structure_triangles`, `breakable_parts`, `simplified_meshes`, `triangles_before_simplifying`, `plates`, `glass_triangles`, `instanced_kinds`, `instanced_placements`, `instanced_mirrored`, `instanced_left_out`, `instanced_triangles_finest`, `instanced_triangles_coarsest`, `instanced_triangles_in_file`, `removed`, `sheets`, `unique_meshes`, `detail`, `breakables`, `bytes`, `seconds`.
 
-Each breakable: `entity`, `group`, `pieces`, `min`, `max`, `sheet` (a soft wall's or floor's own face), `matrix`, `shape`.
+Each breakable: `entity`, `group`, `pieces`, `min`, `max`, `sheet`, `matrix`, `shape`.

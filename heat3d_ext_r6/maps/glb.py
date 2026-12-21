@@ -29,11 +29,14 @@ class Writer:
         self.images: list[dict] = []
         self.textures: list[dict] = []
 
-    def _add(self, array: np.ndarray, target: int, kind: str, component: int, bounds: bool = False) -> int:
+    def _add(self, array: np.ndarray, target: int | None, kind: str, component: int, bounds: bool = False) -> int:
         while len(self.blob) % 4:
             self.blob.append(0)
         raw = array.tobytes()
-        self.views.append({"buffer": 0, "byteOffset": len(self.blob), "byteLength": len(raw), "target": target})
+        view = {"buffer": 0, "byteOffset": len(self.blob), "byteLength": len(raw)}
+        if target is not None:
+            view["target"] = target
+        self.views.append(view)
         self.blob.extend(raw)
         acc = {"bufferView": len(self.views) - 1, "componentType": component, "count": int(len(array)), "type": kind}
         if bounds:
@@ -141,6 +144,28 @@ class Writer:
         self.nodes.append(n)
         return len(self.nodes) - 1
 
+    def instanced(self, label: str, kind) -> int:
+        """A kind (`kinds.Kind`) as one node with `EXT_mesh_gpu_instancing`: its mesh the finest shape, `extras.lods`
+        the coarser shapes' meshes, `extras.lodDistances` where each but the last ends; returns the node."""
+        ids = []
+        for i, (pos, tris) in enumerate(kind.shapes):
+            ids.append(self.mesh(label if i == 0 else f"{label} {kind.levels[i]}", self.positions(pos), tris))
+        f32 = lambda a: np.ascontiguousarray(a, dtype=np.float32)
+        t = f32(kind.translation)
+        attrs = {"TRANSLATION": self._add(t, None, "VEC3", 5126, bounds=True),
+                 "ROTATION": self._add(f32(kind.rotation), None, "VEC4", 5126),
+                 "SCALE": self._add(f32(kind.scale), None, "VEC3", 5126)}
+        if kind.rows is not None:
+            for r in range(3):
+                attrs[f"_ROW{r}"] = self._add(f32(kind.rows[:, r, :]), None, "VEC4", 5126)
+        extras = {**kind.extras, "lods": ids[1:], "levels": list(kind.levels), "triangles": kind.triangles,
+                  "count": int(kind.count)}
+        if kind.lod_distances:
+            extras["lodDistances"] = [float(d) for d in kind.lod_distances]
+        self.nodes.append({"name": label, "mesh": ids[0],
+                           "extensions": {"EXT_mesh_gpu_instancing": {"attributes": attrs}}, "extras": extras})
+        return len(self.nodes) - 1
+
     def write(self, path: str | Path, extras: dict | None = None, roots: list[int] | None = None) -> int:
         """`roots`: the scene's top nodes (default: every node, for flat files)."""
         doc = {
@@ -159,6 +184,9 @@ class Writer:
             doc["images"] = self.images
             doc["textures"] = self.textures
             doc["samplers"] = [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]
+        if any("extensions" in n for n in self.nodes):
+            # Not required: a reader without it shows each kind's finest shape once, at the origin.
+            doc["extensionsUsed"] = ["EXT_mesh_gpu_instancing"]
         if extras:
             doc["asset"]["extras"] = extras
         text = json.dumps(doc, separators=(",", ":")).encode()
@@ -198,6 +226,6 @@ def accessor(doc: dict, blob: bytes, index: int) -> np.ndarray:
     a = doc["accessors"][index]
     view = doc["bufferViews"][a["bufferView"]]
     kind = {5125: np.uint32, 5126: np.float32, 5123: np.uint16}[a["componentType"]]
-    width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3}[a["type"]]
+    width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[a["type"]]
     arr = np.frombuffer(blob, kind, count=a["count"] * width, offset=view.get("byteOffset", 0) + a.get("byteOffset", 0))
     return arr.reshape(a["count"], width) if width > 1 else arr

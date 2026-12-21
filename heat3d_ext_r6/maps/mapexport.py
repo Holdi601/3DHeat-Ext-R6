@@ -84,6 +84,9 @@ ARCHIVE_MAPS = {
 PROP_TRIANGLES = 1500
 PROP_SIZE = 15.0
 PROP_BUDGET = 600
+#: `build`'s ways of writing the props (see there).
+DETAILS = ("instanced", "props", "full")
+DEFAULT_DETAIL = "instanced"
 #: Meshes this wide or wider drawn only with untextured materials are the ground plates (their own part).
 VOLUME = 20.0
 #: A face whose normal points at least this far up is ground (walkable).
@@ -166,6 +169,78 @@ def lighter(body: bytes, pos: np.ndarray, tris: np.ndarray) -> tuple[np.ndarray,
     return simplify(pos, tris)
 
 
+def instanced_prop(lib: level.Library, p: level.Placed, m: tuple[np.ndarray, np.ndarray], diag: float,
+                   sheets: set[int], chained: dict[int, bool]) -> bool:
+    """Whether a placed mesh is a prop written as an instanced kind (detail "instanced"): not part of a breakable
+    object, not a soft wall's face, under PROP_SIZE across, and with something to step down to - levels of detail of
+    the game's own, or more than PROP_TRIANGLES triangles (then a simplified shape is its coarser one). The building
+    and the breakables stay as they are, split into ground, structure and glass."""
+    if p.group or p.mesh in sheets or diag >= PROP_SIZE:
+        return False
+    if p.mesh not in chained:
+        try:
+            chained[p.mesh] = level.levels(lib.read(p.mesh)) > 1 or len(m[1]) > PROP_TRIANGLES
+        except (KeyError, OSError, ValueError):
+            chained[p.mesh] = False
+    return chained[p.mesh]
+
+
+def kind_shapes(body: bytes, finest: tuple[np.ndarray, np.ndarray]) -> tuple[list, list]:
+    """A mesh's shapes finest first, each compacted to the corners it uses and put in the viewer's frame ((x, z, y),
+    faces turned for the swap): the game's levels of detail, each with fewer triangles than the one before; a mesh
+    with one level and more than PROP_TRIANGLES gets `simplify`'s shape as its coarser one. Returns (shapes,
+    their names)."""
+    levels_of = [(finest, "lod0")]
+    n = level.levels(body)
+    for lod in range(1, n):
+        shape = level.decode_mesh(body, lod)
+        if 0 < len(shape[1]) < len(levels_of[-1][0][1]):
+            levels_of.append((shape, f"lod{lod}"))
+    if n == 1 and len(finest[1]) > PROP_TRIANGLES:
+        shape = simplify(*finest)
+        if 0 < len(shape[1]) < len(finest[1]):
+            levels_of.append((shape, "simplified"))
+    shapes, names = [], []
+    for (pos, tris), label in levels_of:
+        used, local = np.unique(np.asarray(tris), return_inverse=True)
+        shapes.append((np.asarray(pos)[used][:, [0, 2, 1]].astype(np.float32),
+                       local.reshape(-1, 3)[:, [0, 2, 1]].astype(np.int64)))
+        names.append(label)
+    return shapes, names
+
+
+def write_kinds(w: glb.Writer, lib: level.Library, label: str, instanced: dict[int, list[np.ndarray]],
+                meshes: dict) -> dict:
+    """The props of detail "instanced" as kinds (`kinds.make_kinds`) into `w`; returns the counts for the JSON."""
+    from . import kinds
+
+    out = {"instanced_kinds": 0, "instanced_placements": 0, "instanced_mirrored": 0, "instanced_left_out": 0,
+           "instanced_triangles_finest": 0, "instanced_triangles_coarsest": 0, "instanced_triangles_in_file": 0}
+    for mesh, nodes in sorted(instanced.items()):
+        finest = meshes[mesh]
+        shapes, names = kind_shapes(lib.read(mesh), finest)
+        pos = np.asarray(finest[0])[np.unique(finest[1])]
+        diag = float(np.linalg.norm(pos.max(0) - pos.min(0)))
+        tris = [len(s[1]) for s in shapes]
+        dists = kinds.estimated_distances(diag, tris)
+        extras = {"kind": f"{mesh:x}", "family": "props", "r6": {"mesh": f"{mesh:x}"},
+                  "lodDistanceSource": f"estimated: a level ends where its triangles would average under "
+                                       f"{kinds.TRIANGLE_PIXELS:g} square pixels (1080-pixel, 60-degree view)",
+                  # How the viewer should draw it: as the building around it (see-through with it), not as a plant.
+                  "drawAs": "structure"}
+        made, bad = kinds.make_kinds(f"{mesh:x}", shapes, names, dists, np.stack(nodes), extras)
+        out["instanced_left_out"] += bad
+        for k in made:
+            w.instanced(f"props:{label} {k.name}", k)
+            out["instanced_kinds"] += 1
+            out["instanced_placements"] += k.count
+            out["instanced_mirrored"] += k.count if k.name.endswith(" mirrored") else 0
+            out["instanced_triangles_finest"] += k.count * tris[0]
+            out["instanced_triangles_coarsest"] += k.count * tris[-1]
+            out["instanced_triangles_in_file"] += sum(tris)
+    return out
+
+
 def shape_of(extent) -> str:
     """What a breakable object's bounds look like: a wall, a floor or hatch, or an object (furniture, glass...)."""
     across, thin, high = max(extent[0], extent[1]), min(extent[0], extent[1]), extent[2]
@@ -187,7 +262,7 @@ def world_of(folder: str | Path) -> int | None:
 
 
 def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, archive_key: str,
-          detail: str = "props") -> dict:
+          detail: str = DEFAULT_DETAIL) -> dict:
     """
     One map's level: `<out>/r6_<Map>.glb` and `.json`; returns the summary.
 
@@ -195,7 +270,10 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     clutter: meshes of more than PROP_TRIANGLES triangles and under PROP_SIZE
     across - so a map stays light to draw; the building (floors, walls, stairs:
     large meshes) and every breakable object keep their exact geometry.
-    "full" keeps everything exact.
+    "full" keeps everything exact. "instanced" keeps everything exact too and
+    writes the props (`instanced_prop`) as instanced kinds in every level of
+    detail the game has for them (`kinds`): the viewer draws each copy in the
+    level its distance asks for, the finest everywhere at Level detail: Full.
     """
     folder = Path(folder)
     out = Path(out)
@@ -271,6 +349,9 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     variants: dict[tuple, tuple[int | None, int | None, int | None]] = {}
     counts = {"placements": 0, "skipped_far": 0, "skipped_broken": 0, "ground_triangles": 0, "structure_triangles": 0,
               "breakable_parts": 0, "simplified_meshes": 0, "triangles_before_simplifying": 0, "plates": 0, "glass_triangles": 0}
+    # detail "instanced": the props' placements by mesh (each the node matrix in the viewer's frame).
+    instanced: dict[int, list[np.ndarray]] = {}
+    chained: dict[int, bool] = {}
     # A shape's corners, in the file once however many ways it is turned.
     shapes: dict[tuple, tuple[int, np.ndarray, np.ndarray]] = {}
     plain: dict[int, bool] = {}
@@ -314,6 +395,12 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                     continue
             else:
                 cut = None
+        if detail == "instanced" and cut is None and not plate and p.mesh not in panes \
+                and instanced_prop(lib, p, m, diag, sheets, chained):
+            instanced.setdefault(p.mesh, []).append(SWAP @ p.matrix.T @ SWAP)
+            counts["triangles_before_simplifying"] += len(m[1])
+            counts["placements"] += 1
+            continue
         key = (p.mesh, tuple(np.round(up, 3)), light and cut is None, *(() if cut is None else (p.entity,)))
         if key not in variants:
             shape = (key[0], *key[2:])
@@ -376,6 +463,9 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     counts["breakable_parts"] = len(breakables)
     for b in breakables.values():
         b["shape"] = shape_of(np.subtract(b["max"], b["min"]))
+    if detail == "instanced":
+        label = f"r6 {name} @{world}" if world else f"r6 {name}"
+        counts.update(write_kinds(w, lib, label, instanced, meshes))
     out.mkdir(parents=True, exist_ok=True)
     stem = file_stem(name)
     info = {
@@ -429,7 +519,11 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--unpacked", help="use archives unpacked earlier (`unpack`) instead of unpacking")
     ap.add_argument("--force", action="store_true", help="rebuild levels that exist already")
     ap.add_argument("--list", action="store_true", help="list the maps found and stop")
-    ap.add_argument("--full", action="store_true", help="keep detailed props exact too (heavier to draw)")
+    ap.add_argument("--detail", choices=DETAILS, default=DEFAULT_DETAIL,
+                    help="instanced (default): every mesh exact, props once in each of the game's levels of detail, "
+                         "every copy an instance the viewer draws at the level its distance asks for; props: detailed "
+                         "props replaced by a lighter shape; full: every mesh exact, melted in")
+    ap.add_argument("--full", action="store_true", help="the same as --detail full")
     args = ap.parse_args(argv)
 
     if args.unpacked:
@@ -494,7 +588,7 @@ def main(argv: list[str]) -> int:
             _log(out, f"have  {name}")
             continue
         try:
-            info = build(lib, d, name, out, key, detail="full" if args.full else "props")
+            info = build(lib, d, name, out, key, detail="full" if args.full else args.detail)
             built += 1
             _log(out, f"built {name}: {info['placements']:,} placements, {info['ground_triangles']:,} ground and "
                       f"{info['structure_triangles']:,} structure triangles, {info['breakable_parts']} breakables, "

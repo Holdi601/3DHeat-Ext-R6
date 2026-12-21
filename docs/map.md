@@ -55,10 +55,24 @@ the same number a match gives a bullet mark's `surface`, so a mark and the
 object it hit can be matched. The `.json` lists every breakable object with
 its id, bounds and a rough `shape` (`wall`, `floor` or `object`).
 
-Detailed props (trees, furniture, clutter: more than 1,500 triangles and less
-than 15 m across) are simplified so the level stays light to draw; the
-building and every breakable object keep their exact shape. `--full` keeps
-everything exact (about twice the triangles).
+Every mesh keeps its exact shape (since 0.18.0). The props - furniture,
+trees, clutter: meshes under 15 m across that are not part of a breakable
+object and that the game has coarser levels of detail for (or that have more
+than 1,500 triangles) - are written once in every level of detail the game
+has for them, each copy an instance (`props:r6 <Map> @<version> <mesh>`,
+glTF `EXT_mesh_gpu_instancing`; `extras.lods` the coarser levels,
+`extras.lodDistances` where each ends). The viewer draws each copy in the
+level its distance asks for; its Level detail: Full draws the game's finest
+everywhere. The game's files hold the levels but not the distances it
+switches at, so those are estimated, one rule for every mesh: a level is
+drawn until its triangles would average under 8 square pixels on a
+1080-pixel-high, 60-degree view (`extras.lodDistanceSource`). A mesh with
+one level and more than 1,500 triangles gets a simplified shape as its
+coarser one. A copy the game mirrors is in a kind of its own (`... mirrored`).
+The building and every breakable object stay as before (ground, structure,
+glass). `--detail props` replaces the detailed props by a lighter shape instead
+(the default before 0.18.0), `--detail full` (or `--full`) melts every mesh in
+exactly.
 
 ## In the viewer
 
