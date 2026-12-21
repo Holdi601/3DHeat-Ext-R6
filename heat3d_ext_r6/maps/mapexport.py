@@ -262,6 +262,8 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     variants: dict[tuple, tuple[int | None, int | None]] = {}
     counts = {"placements": 0, "skipped_far": 0, "skipped_broken": 0, "ground_triangles": 0, "structure_triangles": 0,
               "breakable_parts": 0, "simplified_meshes": 0, "triangles_before_simplifying": 0, "plates": 0}
+    # A shape's corners, in the file once however many ways it is turned.
+    shapes: dict[tuple, tuple[int, np.ndarray, np.ndarray]] = {}
     plain: dict[int, bool] = {}
     breakables: dict[int, dict] = {}
     for p in placed:
@@ -296,17 +298,23 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                 cut = None
         key = (p.mesh, tuple(np.round(up, 3)), light and cut is None, *(() if cut is None else (p.entity,)))
         if key not in variants:
-            pos, tris = m
-            if light and cut is None:
-                counts["simplified_meshes"] += 1
-                pos, tris = lighter(lib.read(p.mesh), pos, tris)
+            shape = (key[0], *key[2:])
+            if shape not in shapes:
+                pos, tris = m
+                if light and cut is None:
+                    counts["simplified_meshes"] += 1
+                    pos, tris = lighter(lib.read(p.mesh), pos, tris)
+                # A mesh's levels of detail share one pool of corners: only those of the level drawn go in.
+                used, tris = np.unique(tris, return_inverse=True)
+                pos, tris = pos[used], tris.reshape(-1, 3)
+                shapes[shape] = (w.positions(pos[:, [0, 2, 1]]), pos, tris)
+            acc, pos, tris = shapes[shape]
             facing = _normals_up(pos, tris, up)
             # A face written from both sides is one face (the viewer draws both): the side that looks up is kept.
             order = np.argsort(-facing, kind="stable")
             _, first = np.unique(level.keys(pos[tris[order]]), axis=0, return_index=True)
             one = np.sort(order[first])
             tris, ground = tris[one], facing[one] >= GROUND
-            acc = w.positions(pos[:, [0, 2, 1]])
             flipped = tris[:, [0, 2, 1]]  # the swap mirrors, so the winding turns
             g = w.mesh(f"{p.mesh:x} ground", acc, flipped[ground]) if ground.any() else None
             s = w.mesh(f"{p.mesh:x} structure", acc, flipped[~ground]) if (~ground).any() else None

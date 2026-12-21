@@ -1,7 +1,8 @@
 """
 Just enough glTF binary for a level: shared meshes placed by nodes.
 
-Each mesh is stored once (positions float32, triangle indices uint32) and
+Each mesh is stored once (positions float32, triangle indices uint16, or
+uint32 where it has more corners) and
 every placement is a node with its matrix, so a prop used 400 times costs
 400 small nodes, not 400 copies. The viewer reads node names as part names
 (`ground:...`, `structure:...`) and node `extras` are kept for tools that want
@@ -43,8 +44,9 @@ class Writer:
 
     def mesh(self, name: str, positions: int, triangles: np.ndarray) -> int:
         """A mesh over an existing position accessor; returns its index."""
-        tris = np.ascontiguousarray(triangles, dtype=np.uint32).reshape(-1)
-        prim = {"attributes": {"POSITION": positions}, "indices": self._add(tris, 34963, "SCALAR", 5125)}
+        small = self.accessors[positions]["count"] < 65535
+        tris = np.ascontiguousarray(triangles, dtype=np.uint16 if small else np.uint32).reshape(-1)
+        prim = {"attributes": {"POSITION": positions}, "indices": self._add(tris, 34963, "SCALAR", 5123 if small else 5125)}
         self.meshes.append({"name": name, "primitives": [prim]})
         return len(self.meshes) - 1
 

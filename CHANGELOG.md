@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.3
+
+- Smaller levels: a shape's corners are in the file once, however many ways it is turned, without those only its
+  coarser levels of detail use, and with 16-bit indices where they fit. Border: 119 -> 42 MB, Bank: 72 -> 46 MB, the same triangles.
+
 ## 0.14.2
 
 - More of what the levels had and the maps have not is left out, by class (`removed` in the level's `.json`):

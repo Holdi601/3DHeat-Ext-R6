@@ -349,3 +349,39 @@ def test_a_rock_of_the_surroundings_ends_at_the_building():
     assert len(hull.outline) == 4
     faces = np.array([[(-5, 5, 2), (15, 5, 2), (5, 5, 5)], [(12, 0, 2), (20, 0, 2), (12, 9, 2)], [(0, 0, 9), (9, 0, 9), (0, 9, 9)]], dtype=np.float64)
     assert hull.cuts(faces).tolist() == [True, False, False]
+
+
+def test_a_levels_file_holds_each_corner_once():
+    w = glb.Writer()
+    acc = w.positions(np.zeros((3, 3), np.float32))
+    mesh = w.mesh("small", acc, np.array([[0, 1, 2]]))
+    prim = w.meshes[mesh]["primitives"][0]
+    assert w.accessors[prim["indices"]]["componentType"] == 5123
+    big = w.positions(np.zeros((70000, 3), np.float32))
+    prim = w.meshes[w.mesh("big", big, np.array([[0, 1, 69999]]))]["primitives"][0]
+    assert w.accessors[prim["indices"]]["componentType"] == 5125
+
+
+def test_corners_of_coarser_detail_and_turned_copies_are_not_stored(tmp_path):
+    root = _world(tmp_path)
+    folder = root / "datapc64_pvp04_clubhouse_mod"
+    index = json.loads((folder / "index.json").read_text())
+    pool = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (7, 7, 7), (8, 8, 8)]  # the last two: another level of detail's
+    extra = [
+        (0x500104, level.MESH, _mesh(0x500104, pool, [(0, 1, 2)])),
+        (0x500206, level.WRAPPER, _resource(level.WRAPPER, 0x500206, b"\x00" * 9 + struct.pack("<Q", 0x500104))),
+    ]
+    upside = np.diag([1.0, -1.0, -1.0, 1.0])
+    for i, turn in enumerate((np.eye(4), upside)):
+        at = turn.copy()
+        at[3, :3] = (-60.0 - 3 * i, 90.0, 0.4)
+        extra.append((0x500310 + i, level.ENTITY, _entity(0x500310 + i, at, 0x500206)))
+    for i, (rid, kind, body) in enumerate(extra):
+        (folder / f"pool{i}.bin").write_bytes(body)
+        index["entries"].append({"entry": f"p{i}", "resources": [{"id": f"{rid:x}", "kind": f"{kind:08x}", "size": len(body), "file": f"pool{i}.bin"}]})
+    (folder / "index.json").write_text(json.dumps(index))
+    mapexport.build(level.Library(root), folder, "Clubhouse", tmp_path / "levels", "pvp04_clubhouse")
+    doc, _ = glb.read(tmp_path / "levels" / "r6_Clubhouse.glb")
+    own = [m["primitives"][0]["attributes"]["POSITION"] for m in doc["meshes"] if m["name"].startswith("500104 ")]
+    assert len(own) == 2 and len(set(own)) == 1  # turned up and down: ground and structure, one set of corners
+    assert doc["accessors"][own[0]]["count"] == 3
