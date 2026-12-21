@@ -270,7 +270,8 @@ a barricade `down` once it fell; one the round began with has `standing` and no
 slot or player). `hole`: an opening (`t`, `p`, a radius
 `r` or a `box` of half extents along `axes`, the level `part` or the `fit` it
 is in, `player`, `with` the gadget). Only what opens is listed: a stun
-grenade opens nothing, a reinforced panel only a hard breacher's charge.
+grenade opens nothing, a reinforced panel only a hard breacher's charge. `fall`: a `part`
+somebody dropped through, open from `t`, the last hit before: a hatch has fallen.
 
 Use rows (`shot`, `reload`, `ability_use`, `gadget_deploy`,
 `gadget_destroyed`, `gadget_pickup`; `items.py`): `item` (the weapon, gadget,

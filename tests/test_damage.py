@@ -205,3 +205,18 @@ def test_a_cut_packet_costs_nothing(tmp_path, cut):
 def test_not_read_says_what_is_missing():
     text = " ".join(output.NOT_READ)
     assert "effect_end" in text and "2024" in text
+
+
+def test_a_hatch_somebody_dropped_through_has_fallen():
+    def shot(t, x, y=0.0, z=4.0, part=7):
+        return damage.Hit(t, part, (x, y, z), 1, 0x92B315EA4, r=0.2)
+
+    hits = [shot(100, 0.1), shot(100, 0.5), shot(160, 0.3), shot(900, 0.2)]
+    down = [(t, 0.4, 0.2, 4.0 - max(0, t - 300) * 0.1) for t in range(200, 340, 5)]
+    assert damage.fallen(hits, [down]) == [(160, 7)]
+    # Not where nobody went down, before the first shot, beside it, or for a wall's holes one over another.
+    assert damage.fallen(hits, [[(t, 0.4, 0.2, 4.0) for t in range(200, 340, 5)]]) == []
+    assert damage.fallen([shot(400, 0.1)], [down]) == []
+    assert damage.fallen(hits, [[(t, x + 3, y, z) for t, x, y, z in down]]) == []
+    assert damage.fallen([shot(100, 0.1, z=z) for z in (3.0, 4.0, 5.0)], [down]) == []
+    assert damage.changes(hits[:1], [], float, lambda _o: ("", ""), [(160, 7)])[-1] == {"t": 160.0, "kind": "fall", "part": "7"}

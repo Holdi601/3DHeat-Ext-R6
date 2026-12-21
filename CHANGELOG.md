@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.1
+
+- A hatch somebody dropped through has fallen: the `level` member says so (`fall`: the part, and the last hit before),
+  since the replay tells the shots at a hatch and not its fall. Found for 76 of the 81 hatches used so in 10 matches.
+
 ## 0.15.0
 
 - The barricades a round begins with are read: on every window and door to the outside, 14 to 20 a round, with the

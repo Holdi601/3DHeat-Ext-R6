@@ -357,6 +357,36 @@ def cleared(fits: list[Fitted], hits: list[Hit], tracks: list[list[tuple]]) -> N
         f.cleared = fell
 
 
+def fallen(hits: list[Hit], tracks: list[list[tuple]]) -> list[tuple[int, int]]:
+    """
+    Parts of the level somebody dropped through, as (tick, part): a hatch shot
+    open falls, and the replay tells the shots, not the fall. It is gone from
+    the last hit before the first who went down through the place they struck
+    (its middle within reach, from its height to half a metre under it). A
+    recording does not say which parts are hatches: this is for those the
+    level shows to be one.
+    """
+    struck: dict[int, list[Hit]] = {}
+    for h in hits:
+        if h.fitted is None and h.opens:
+            struck.setdefault(h.entity, []).append(h)
+    out = []
+    for part, on in struck.items():
+        x, y, z = (sorted(h.point[i] for h in on)[len(on) // 2] for i in range(3))
+        if max(abs(h.point[2] - z) for h in on) > 0.6 or max(math.hypot(h.point[0] - x, h.point[1] - y) for h in on) > 3.2:
+            continue
+        first = None
+        for track in tracks:
+            for a, b in zip(track, track[1:]):
+                if first is not None and b[0] >= first:
+                    break
+                if b[0] > on[0].tick and b[0] - a[0] < 40 and a[3] > z - 0.5 >= b[3] and math.hypot(b[1] - x, b[2] - y) < 1.6:
+                    first = b[0]
+        if first is not None:
+            out.append((max(h.tick for h in on if h.tick <= first), part))
+    return sorted(out)
+
+
 #: What going off means for a gadget (`effect_start` rows), by its name; a game's own radius where a hit on the level
 #: names the blast (`damage_kinds.json`; from half a metre, less is the canister's own burst).
 EFFECTS = {"Smoke Grenade": "smoke", "Remote Gas Grenade": "gas", "Volcán Canister": "fire", "Stun Grenade": "stun",
@@ -402,11 +432,12 @@ def effects(hits: list[Hit], gadgets: list[tuple[int, str, int, int | None]], tr
     return sorted(out, key=lambda e: e.tick)
 
 
-def changes(hits: list[Hit], fits: list[Fitted], seconds, owner) -> list[dict]:
+def changes(hits: list[Hit], fits: list[Fitted], seconds, owner, gone: list[tuple[int, int]] = ()) -> list[dict]:
     """
     One round of the match's `level` member (docs/level-changes.md of the
     viewer): what opened in the level and what was put on it, in time order.
-    `seconds`: tick -> match time; `owner`: object -> (player, gadget's name).
+    `seconds`: tick -> match time; `owner`: object -> (player, gadget's name);
+    `gone`: the parts somebody dropped through (`fallen`).
     """
     out: list[dict] = []
     index = {f.object: i for i, f in enumerate(fits)}
@@ -437,4 +468,5 @@ def changes(hits: list[Hit], fits: list[Fitted], seconds, owner) -> list[dict]:
         if gadget:
             d["with"] = gadget
         out.append(d)
+    out += [{"t": seconds(t), "kind": "fall", "part": str(part)} for t, part in gone]
     return sorted(out, key=lambda d: d["t"])

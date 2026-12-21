@@ -252,11 +252,13 @@ def level_changes(r: Round, number: int, offset: float) -> dict:
     bodies = {o: p.name for p in r.players for o in p.objects}
     told = told_by_damage(r)
 
+    tracks = [r.tracks[o] for p in r.players for o, kind in p.objects.items() if kind == "operator" and o in r.tracks]
+
     def owner(obj: int) -> tuple[str, str]:
         return bodies.get(obj, ""), told.get(obj) or (label(used_by[obj].item)[0] if obj in used_by else "")
 
     return {"round": number, "changes": damage.changes(r.hits, r.fitted, lambda t: round(offset + (r.seconds(t) or 0.0), 3),
-                                                       owner)}
+                                                       owner, damage.fallen(r.hits, tracks))}
 
 
 def match_name(rounds: list[Round]) -> str:
