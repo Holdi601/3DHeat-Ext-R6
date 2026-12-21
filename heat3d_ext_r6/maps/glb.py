@@ -25,6 +25,7 @@ class Writer:
         self.accessors: list[dict] = []
         self.meshes: list[dict] = []
         self.nodes: list[dict] = []
+        self.materials: list[dict] = []
 
     def _add(self, array: np.ndarray, target: int, kind: str, component: int, bounds: bool = False) -> int:
         while len(self.blob) % 4:
@@ -42,11 +43,20 @@ class Writer:
     def positions(self, points: np.ndarray) -> int:
         return self._add(np.ascontiguousarray(points, dtype=np.float32), 34962, "VEC3", 5126, bounds=True)
 
-    def mesh(self, name: str, positions: int, triangles: np.ndarray) -> int:
+    def glass(self) -> int:
+        """The see-through material: the viewer draws its parts last and lets what is behind them show."""
+        if not self.materials:
+            self.materials.append({"name": "glass", "alphaMode": "BLEND", "doubleSided": True,
+                                   "pbrMetallicRoughness": {"baseColorFactor": [0.75, 0.85, 0.9, 0.35], "metallicFactor": 0.0, "roughnessFactor": 0.1}})
+        return 0
+
+    def mesh(self, name: str, positions: int, triangles: np.ndarray, material: int | None = None) -> int:
         """A mesh over an existing position accessor; returns its index."""
         small = self.accessors[positions]["count"] < 65535
         tris = np.ascontiguousarray(triangles, dtype=np.uint16 if small else np.uint32).reshape(-1)
         prim = {"attributes": {"POSITION": positions}, "indices": self._add(tris, 34963, "SCALAR", 5123 if small else 5125)}
+        if material is not None:
+            prim["material"] = material
         self.meshes.append({"name": name, "primitives": [prim]})
         return len(self.meshes) - 1
 
@@ -77,6 +87,8 @@ class Writer:
             "bufferViews": self.views,
             "buffers": [{"byteLength": len(self.blob)}],
         }
+        if self.materials:
+            doc["materials"] = self.materials
         if extras:
             doc["asset"]["extras"] = extras
         text = json.dumps(doc, separators=(",", ":")).encode()

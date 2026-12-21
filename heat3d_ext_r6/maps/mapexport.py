@@ -216,6 +216,8 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     sheets: set[int] = set()
     meshes: dict[int, tuple[np.ndarray, np.ndarray] | None] = {}
     bounds: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    # A mesh's panes of glass, as faces to know them by again (`level.keys`).
+    panes: dict[int, np.ndarray] = {}
     for p in placed:
         if p.mesh in meshes:
             continue
@@ -228,6 +230,11 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                 pos, tris = found
             else:
                 pos, tris = level.decode_mesh(lib.read(p.mesh))
+                clear = level.glass(lib, p.mesh, p.via)
+                if clear:
+                    of = level.decode_mesh(lib.read(p.mesh), slots=clear)[1]
+                    if len(of):
+                        panes[p.mesh] = level.keys(pos[of])
             meshes[p.mesh] = (pos, tris) if len(tris) else None
             if len(tris):
                 bounds[p.mesh] = (pos.min(0), pos.max(0))
@@ -258,10 +265,12 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     rocks = {m for m, shape in meshes.items() if shape is not None and level.is_landscape(*shape)}
     soft = [(meshes[p.mesh][0] @ p.matrix[:3, :3] + p.matrix[3, :3]) for p in placed if p.mesh in sheets and meshes.get(p.mesh)] if rocks else []
     hull = level.Hull(np.concatenate(soft)) if soft else None
+    # What is glued on them would stand in the soft walls' and floors' holes (`level.SoftFaces`).
+    faces = level.SoftFaces([(meshes[p.mesh][0] @ p.matrix[:3, :3] + p.matrix[3, :3], meshes[p.mesh][1]) for p in placed if p.mesh in sheets and meshes.get(p.mesh)])
     w = glb.Writer()
-    variants: dict[tuple, tuple[int | None, int | None]] = {}
+    variants: dict[tuple, tuple[int | None, int | None, int | None]] = {}
     counts = {"placements": 0, "skipped_far": 0, "skipped_broken": 0, "ground_triangles": 0, "structure_triangles": 0,
-              "breakable_parts": 0, "simplified_meshes": 0, "triangles_before_simplifying": 0, "plates": 0}
+              "breakable_parts": 0, "simplified_meshes": 0, "triangles_before_simplifying": 0, "plates": 0, "glass_triangles": 0}
     # A shape's corners, in the file once however many ways it is turned.
     shapes: dict[tuple, tuple[int, np.ndarray, np.ndarray]] = {}
     plain: dict[int, bool] = {}
@@ -296,6 +305,15 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                     continue
             else:
                 cut = None
+        if cut is None and not p.group and (wlo < faces.top).all() and (whi > faces.bottom).all():
+            cut = faces.dressing((m[0] @ p.matrix[:3, :3] + p.matrix[3, :3])[m[1]])
+            if cut.any():
+                removed["dressing on a soft wall"] = removed.get("dressing on a soft wall", 0) + 1
+                m = (m[0], m[1][~cut])
+                if cut.all():
+                    continue
+            else:
+                cut = None
         key = (p.mesh, tuple(np.round(up, 3)), light and cut is None, *(() if cut is None else (p.entity,)))
         if key not in variants:
             shape = (key[0], *key[2:])
@@ -316,12 +334,16 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
             one = np.sort(order[first])
             tris, ground = tris[one], facing[one] >= GROUND
             flipped = tris[:, [0, 2, 1]]  # the swap mirrors, so the winding turns
+            see = level.among(level.keys(pos[tris]), panes[p.mesh]) if p.mesh in panes else np.zeros(len(tris), bool)
+            ground &= ~see
+            solid = ~ground & ~see
             g = w.mesh(f"{p.mesh:x} ground", acc, flipped[ground]) if ground.any() else None
-            s = w.mesh(f"{p.mesh:x} structure", acc, flipped[~ground]) if (~ground).any() else None
-            variants[key] = (g, s)
-            variants[key + ("n",)] = (int(ground.sum()), int((~ground).sum()))
-        g, s = variants[key]
-        ng, ns = variants[key + ("n",)]
+            s = w.mesh(f"{p.mesh:x} structure", acc, flipped[solid]) if solid.any() else None
+            c = w.mesh(f"{p.mesh:x} glass", acc, flipped[see], w.glass()) if see.any() else None
+            variants[key] = (g, s, c)
+            variants[key + ("n",)] = (int(ground.sum()), int(solid.sum()), int(see.sum()))
+        g, s, c = variants[key]
+        ng, ns, nc = variants[key + ("n",)]
         counts["triangles_before_simplifying"] += len(m[1])
         node_matrix = SWAP @ p.matrix.T @ SWAP
         label = f"r6 {name} @{world}" if world else f"r6 {name}"
@@ -347,6 +369,9 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
         if s is not None:
             w.node(f"structure:{label}", s, node_matrix, extras)
             counts["structure_triangles"] += ns
+        if c is not None:  # a part of the walls and everything else, drawn see-through
+            w.node(f"structure:{label}", c, node_matrix, extras)
+            counts["glass_triangles"] += nc
         counts["placements"] += 1
     counts["breakable_parts"] = len(breakables)
     for b in breakables.values():

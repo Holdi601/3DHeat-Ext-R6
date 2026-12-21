@@ -205,21 +205,114 @@ def test_nothing_is_drawn_twice_in_one_place(tmp_path):
     assert info["ground_triangles"] == 4 and info["structure_triangles"] == 2
 
 
-def test_a_soft_walls_face_is_its_groups_own_shape():
+def _face(x: float) -> bytes:
+    """A soft wall's face, 2 x 3 m, `x` metres off its entity."""
     def rec(kind: bytes, payload: bytes) -> bytes:
         return b"\x07\x00\xf8\xfb" + bytes(4) + kind + payload
 
-    # The wall's own plane: u along y, v up, 0.1 m off the entity.
+    # The wall's own plane: u along y, v up.
     frame = np.eye(4)
     frame[:3, :3] = [[0, 1, 0], [0, 0, 1], [1, 0, 0]]
-    frame[3, :3] = (0.1, 0, 0)
+    frame[3, :3] = (x, 0, 0)
     body = b"\x00" * 40 + frame.astype("<f4").tobytes()
     for uv in ((0, 0), (2, 0), (2, 3), (0, 3)):
         body += rec(level._VERTEX, struct.pack("<2f", *uv))
     body += rec(level._LIST, struct.pack("<2I", 0, 2))
     for t in ((0, 1, 2), (0, 2, 3)):
         body += rec(level._TRIANGLE, struct.pack("<3H", *t))
-    pos, tris = level.sheet(body)
+    return body
+
+
+def test_nothing_stands_in_a_soft_walls_holes_or_a_walls_openings(tmp_path):
+    soft = level.SoftFaces([level.sheet(_face(x)) for x in (0.0, 0.18)])
+    # Panelling glued on a face goes where the face is under it, also where it reaches a little under the floor; what
+    # lies beside, further off, or has a thickness of its own stays.
+    panel = np.array([[(-0.01, 0.5, -0.2), (-0.01, 1.5, -0.2), (-0.01, 1.5, 1)], [(-0.01, 1.5, 0), (-0.01, 3.5, 0), (-0.01, 3.5, 1)]])
+    assert soft.dressing(panel).tolist() == [True, False]
+    assert not soft.dressing(panel - (0.1, 0, 0)).any()
+    assert not soft.dressing(np.concatenate([panel, panel - (0.02, 0, 0)])).any()
+    floor = np.array([[(-0.01, -9, -9), (-0.01, 11, -9), (-0.01, 1, 12)]])  # one far wider than the soft part under its middle
+    assert not soft.dressing(floor).any()
+    # In a map: a soft wall, panelling on it, and the blocks the game builds walls with - in a door, inside the wall.
+    root = _world(tmp_path)
+    folder = root / "datapc64_pvp04_clubhouse_mod"
+    index = json.loads((folder / "index.json").read_text())
+    a, b, block, by, papers, on = 0x500209, 0x50020A, 0x500105, 0x50020B, 0x500106, 0x50020C
+    box = [(x, y, z) for x in (0.02, 0.16) for y in (0, 2) for z in (0, 3)]
+    sides = [(0, 2, 3), (0, 3, 1), (4, 7, 6), (4, 5, 7), (0, 1, 5), (0, 5, 4), (2, 6, 7), (2, 7, 3), (1, 3, 7), (1, 7, 5)]
+    at = np.eye(4)
+    at[3, :3] = (-62.0, 92.0, 0.4)
+    extra = [
+        (a, level.GROUP, _resource(level.GROUP, a, _face(0.0))),
+        (b, level.GROUP, _resource(level.GROUP, b, _face(0.18))),
+        (block, level.MESH, _mesh(block, box, sides)),
+        (level.WALL_BLOCK, level.MATERIAL, _resource(level.MATERIAL, level.WALL_BLOCK, b"\x00" * 12)),
+        (by, level.WRAPPER, _resource(level.WRAPPER, by, struct.pack("<QIQ", block, 1, level.WALL_BLOCK))),
+        (papers, level.MESH, _mesh(papers, [(0.19, 0.5, 1), (0.19, 1.5, 1), (0.19, 1.5, 2)], [(0, 1, 2)])),
+        (on, level.WRAPPER, _resource(level.WRAPPER, on, b"\x00" * 9 + struct.pack("<Q", papers))),
+        (0x500310, level.ENTITY, _entity(0x500310, at, a)),
+        (0x500311, level.ENTITY, _entity(0x500311, at, b)),
+        (0x500312, level.ENTITY, _entity(0x500312, at, by)),
+        (0x500313, level.ENTITY, _entity(0x500313, at, on)),
+    ]
+    for i, (rid, kind, body) in enumerate(extra):
+        (folder / f"soft{i}.bin").write_bytes(body)
+        index["entries"].append({"entry": f"s{i}", "resources": [{"id": f"{rid:x}", "kind": f"{kind:08x}", "size": len(body), "file": f"soft{i}.bin"}]})
+    (folder / "index.json").write_text(json.dumps(index))
+    before = _world(tmp_path / "plain")
+    plain = mapexport.build(level.Library(before), before / folder.name, "Clubhouse", tmp_path / "a", "pvp04_clubhouse")
+    info = mapexport.build(level.Library(root), folder, "Clubhouse", tmp_path / "b", "pvp04_clubhouse")
+    assert info["removed"] == {**plain["removed"], "wall block": 1, "dressing on a soft wall": 1}
+    drawn = lambda i: i["ground_triangles"] + i["structure_triangles"]  # noqa: E731
+    assert drawn(info) - drawn(plain) == 2 + 2
+
+
+def test_a_windows_panes_are_glass_and_its_frame_is_not(tmp_path):
+    root = _world(tmp_path)
+    folder = root / "datapc64_pvp04_clubhouse_mod"
+    index = json.loads((folder / "index.json").read_text())
+    clear, wood, pane, window, by = next(iter(level.GLASS_SHADERS)), 0x500502, 0x500403, 0x500107, 0x500210
+    # A frame's post in wood and the pane beside it in glass: two parts of one clustered mesh, two materials.
+    points = [(0, 0, 0), (0, 0.1, 0), (0, 0.1, 2), (0, 0, 2), (0, 1, 0), (0, 1, 2)]
+    post, sheet = [(0, 1, 2), (0, 2, 3)], [(1, 4, 5), (1, 5, 2)]
+    body = bytearray(_clustered(window, points, [post, sheet]))
+    words = struct.unpack_from("<24I", body, level.head(bytes(body))[2] + 12)
+    start = level.head(bytes(body))[2] + 12
+    struct.pack_into("<I", body, start + 17 * 4, 1)  # one level of detail
+    struct.pack_into("<I", body, start + 19 * 4, 2)  # of two parts
+    struct.pack_into("<I", body, start + 96 + words[8] + words[9] + 36 + 5 * 4, 1)  # the second drawn with the second material
+    body = bytes(body)
+    assert level.decode_mesh(body)[1].tolist() == [list(t) for t in post + sheet]
+    assert level.decode_mesh(body, slots={1})[1].tolist() == [list(t) for t in sheet]
+    assert not len(level.decode_mesh(body, slots={2})[1])
+    at = np.eye(4)
+    at[3, :3] = (-62.0, 92.0, 0.4)
+    extra = [
+        (clear, level.SHADER, _resource(level.SHADER, clear, b"")),
+        (wood, level.MATERIAL, _resource(level.MATERIAL, wood, b"\x00" * 12)),
+        (pane, level.MATERIAL, _resource(level.MATERIAL, pane, b"\x00" * 5 + struct.pack("<Q", clear))),
+        (window, level.MESH, body),
+        (by, level.WRAPPER, _resource(level.WRAPPER, by, struct.pack("<QIQQ", window, 1, wood, pane))),
+        (0x500314, level.ENTITY, _entity(0x500314, at, by)),
+    ]
+    for i, (rid, kind, raw) in enumerate(extra):
+        (folder / f"glass{i}.bin").write_bytes(raw)
+        index["entries"].append({"entry": f"g{i}", "resources": [{"id": f"{rid:x}", "kind": f"{kind:08x}", "size": len(raw), "file": f"glass{i}.bin"}]})
+    (folder / "index.json").write_text(json.dumps(index))
+    lib = level.Library(root)
+    assert level.materials_of(lib, window, by) == [wood, pane] and level.glass(lib, window, by) == {1}
+    info = mapexport.build(lib, folder, "Clubhouse", tmp_path / "levels", "pvp04_clubhouse")
+    assert info["glass_triangles"] == 2
+    doc, _ = glb.read(tmp_path / "levels" / "r6_Clubhouse.glb")
+    assert [m["alphaMode"] for m in doc["materials"]] == ["BLEND"]
+    see = [m["name"] for m in doc["meshes"] if "material" in m["primitives"][0]]
+    assert see == [f"{window:x} glass"]
+    named = [n["name"] for n in doc["nodes"] if "mesh" in n and doc["meshes"][n["mesh"]]["name"] in see]
+    assert len(named) == 1 and named[0].startswith("structure:r6 Clubhouse")
+
+
+def test_a_soft_walls_face_is_its_groups_own_shape():
+    pos, tris = level.sheet(_face(0.1))
     assert np.allclose(pos, [(0.1, 0, 0), (0.1, 2, 0), (0.1, 2, 3), (0.1, 0, 3)])
     assert len(tris) == 4  # both sides
     assert level.sheet(b"\x00" * 300) is None

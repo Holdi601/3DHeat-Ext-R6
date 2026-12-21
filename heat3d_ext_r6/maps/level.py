@@ -51,6 +51,11 @@ BUILT_IN = 0x100000
 #: building's outline. Its materials name no texture. Players walk through them all.
 #: The second one draws the light shafts under lamps: open cones, a room high.
 VOLUME_SHADERS = frozenset({0x7CD9FF4E2, 0x30E4E179DF})
+#: The material of the solid blocks the game builds its walls with and never draws: one fills every opening of a wall
+#: (doors, windows, the hatches the drones drive through), one the inside of some soft walls.
+WALL_BLOCK = 0x11AA67ABC
+#: The shader of glass: window panes and their shards, lamp covers.
+GLASS_SHADERS = frozenset({0x523BA2BF})
 #: What stands at every bomb site and secure area of a map at once: the two bombs' and the container's models (by their
 #: wrappers). A round has those of one site only.
 SITE_OBJECTS = frozenset({0x43BDB880, 0xD400732E})
@@ -161,7 +166,7 @@ def levels(body: bytes) -> int:
     return 1 if table is None else struct.unpack_from("<24I", body, head(body)[2] + 12)[17]
 
 
-def decode_mesh(body: bytes, lod: int = 0) -> tuple[np.ndarray, np.ndarray]:
+def decode_mesh(body: bytes, lod: int = 0, slots: frozenset[int] | set[int] | None = None) -> tuple[np.ndarray, np.ndarray]:
     """
     (positions float32 [V, 3], triangles int32 [T, 3]) of one level of detail
     of a mesh (0, the finest, by default).
@@ -169,6 +174,9 @@ def decode_mesh(body: bytes, lod: int = 0) -> tuple[np.ndarray, np.ndarray]:
     A clustered mesh holds all its levels of detail in one index buffer
     (`lod_table`); drawing them all put a coarse shell over every detailed
     model (a box around a chair, a flat sheet across an open doorway).
+
+    `slots`: only the triangles drawn with these materials, by their place among
+    the mesh's (`materials_of`).
     """
     kind, _, at = head(body)
     if kind != MESH:
@@ -189,6 +197,11 @@ def decode_mesh(body: bytes, lod: int = 0) -> tuple[np.ndarray, np.ndarray]:
         lo = int(level_rows[0, 3]) * CLUSTER * 3
         hi = int(level_rows[-1, 3] + level_rows[-1, 4]) * CLUSTER * 3
         idx = idx[lo:hi]
+        if slots is not None:
+            idx = np.concatenate([idx[:0], *(idx[a:b] for r in level_rows if int(r[5]) in slots
+                                             for a, b in [(int(r[3]) * CLUSTER * 3 - lo, int(r[3] + r[4]) * CLUSTER * 3 - lo)])])
+    elif slots is not None and 0 not in slots:
+        idx = idx[:0]
     tris = idx[: len(idx) // 3 * 3].reshape(-1, 3).astype(np.int32)
     keep = (tris[:, 0] != tris[:, 1]) & (tris[:, 1] != tris[:, 2]) & (tris[:, 0] != tris[:, 2]) & (tris.max(1) < count)
     tris = tris[keep]
@@ -223,12 +236,36 @@ def untextured(lib: Library, holder: int, cache: dict[int, bool]) -> bool:
     return cache[holder]
 
 
+def materials_of(lib: Library, mesh: int, holder: int) -> list[int]:
+    """The materials a wrapper draws a mesh with, by slot: they stand right after the mesh in it, 8 bytes apart."""
+    body = lib.read(holder)
+    mats = dict(refs(body, lib.ids_of(MATERIAL)))
+    for at, found in refs(body, lib.ids_of(MESH)):
+        if found == mesh:
+            out = []
+            while at + 12 + 8 * len(out) in mats:
+                out.append(mats[at + 12 + 8 * len(out)])
+            if out:
+                return out
+    return []
+
+
+def glass(lib: Library, mesh: int, holder: int) -> frozenset[int]:
+    """The slots of a mesh drawn as glass (`GLASS_SHADERS`)."""
+    return frozenset(
+        k for k, m in enumerate(materials_of(lib, mesh, holder))
+        if m >= BUILT_IN and any(v in GLASS_SHADERS for _, v in refs(lib.read(m), lib.ids_of(SHADER)))
+    )
+
+
 def invisible(lib: Library, mesh: int, holder: int, cache: dict[int, str | None]) -> str | None:
     """
     Why a placed mesh is never seen in the game, or None for one that is:
 
     - "engine helper": one of the engine's built-in shapes, or drawn only with a built-in material;
     - "volume": drawn only with untextured materials on a volume shader (`VOLUME_SHADERS`);
+    - "wall block": the blocks in the walls' openings and inside soft walls (`WALL_BLOCK`): with them doors and windows
+      are shut and every hole in such a soft wall is closed;
     - "site object": the bombs and containers of every site (`SITE_OBJECTS`).
     """
     if mesh < BUILT_IN:
@@ -240,7 +277,9 @@ def invisible(lib: Library, mesh: int, holder: int, cache: dict[int, str | None]
         if lib.kind(holder) == WRAPPER:
             mats = list(dict.fromkeys(v for _, v in refs(lib.read(holder), lib.ids_of(MATERIAL))))
             bodies = [lib.read(m) for m in mats if m >= BUILT_IN]
-            if mats and not bodies:
+            if mats == [WALL_BLOCK]:
+                cache[holder] = "wall block"
+            elif mats and not bodies:
                 cache[holder] = "engine helper"
             elif bodies and all(
                 not refs(b, lib.ids_of(TEXTURE)) and any(v in VOLUME_SHADERS for _, v in refs(b, lib.ids_of(SHADER)))
@@ -254,6 +293,12 @@ def keys(tri: np.ndarray) -> np.ndarray:
     """[T, 3, 3] triangles -> one row each that is the same for the same three corners (2 mm), in any order and winding."""
     q = np.round(np.asarray(tri, dtype=np.float64) * 500).astype(np.int64)
     return np.sort(q @ np.array([1, 1 << 20, 1 << 40]), axis=1)
+
+
+def among(tri: np.ndarray, known: np.ndarray) -> np.ndarray:
+    """Which rows of `keys` are among others."""
+    row = np.dtype((np.void, 3 * tri.dtype.itemsize))
+    return np.isin(np.ascontiguousarray(tri).view(row).ravel(), np.ascontiguousarray(known).view(row).ravel())
 
 
 #: How far a fragment may reach past its whole, metres.
@@ -303,6 +348,101 @@ def is_landscape(pos: np.ndarray, tris: np.ndarray) -> bool:
 
 
 LANDSCAPE = 20.0
+
+
+def pieces(tris: np.ndarray) -> list[np.ndarray]:
+    """The corners of each piece of a mesh: triangles that share corners are one."""
+    root = np.arange(int(tris.max()) + 1 if len(tris) else 0)
+    while True:
+        low = root[tris].min(1)
+        was = root.copy()
+        for k in range(3):
+            np.minimum.at(root, tris[:, k], low)
+        root = root[root]
+        if (root == was).all():
+            break
+    used = np.unique(tris)
+    return [used[root[used] == r] for r in np.unique(root[used])]
+
+
+def _overlap(tri: np.ndarray, half: np.ndarray) -> float:
+    """The area of a triangle [3, 2] inside the rectangle +-half."""
+    if (np.abs(tri) <= half).all():
+        p = tri
+    else:
+        p = list(tri)
+        for k in (0, 1):
+            for sign in (1, -1):
+                out = []
+                for i, b in enumerate(p):
+                    a = p[i - 1]
+                    da, db = half[k] - sign * a[k], half[k] - sign * b[k]
+                    if da * db < 0:
+                        out.append(a + (b - a) * da / (da - db))
+                    if db >= 0:
+                        out.append(b)
+                p = out
+        if len(p) < 3:
+            return 0.0
+        p = np.array(p)
+    x, y = p[:, 0], p[:, 1]
+    return abs(float(x @ np.roll(y, -1) - y @ np.roll(x, -1))) / 2
+
+
+class SoftFaces:
+    """
+    The flat dressings laid on soft walls and floors: panelling, stains, paper on the floor.
+
+    The replays name every hole a shot makes in a soft wall's or floor's two faces (`sheet`), and none in what is glued on
+    them. Left whole, a dressing closes the holes behind it, though the same shots struck the face through it. Flat as a
+    sheet, it shows nothing the face right under it does not: there it is left out.
+    """
+
+    #: How near a dressing lies to its face, metres.
+    NEAR = 0.03
+    #: The share of a dressing's triangle that must lie on the face.
+    MOSTLY = 0.6
+
+    def __init__(self, faces: list[tuple[np.ndarray, np.ndarray]]):
+        """`faces`: (corners [V, 3], triangles [T, 3]) of each soft wall's shape, in one frame; its flat pieces are taken apart."""
+        mid, axes, half = [], [], []
+        for f in (pos[ids] for pos, tris in faces for ids in pieces(tris)):
+            c = f.mean(0)
+            _, _, a = np.linalg.svd(f - c, full_matrices=False)  # along, up, the normal
+            lo, hi = ((f - c) @ a.T).min(0), ((f - c) @ a.T).max(0)
+            if hi[2] - lo[2] > 0.02 or hi[1] - lo[1] < 0.05:
+                continue
+            mid.append(c + (lo + hi) / 2 @ a)
+            axes.append(a)
+            half.append((hi - lo) / 2)
+        self.mid = np.array(mid).reshape(-1, 3)
+        self.axes = np.array(axes).reshape(-1, 3, 3)
+        self.half = np.array(half).reshape(-1, 3)
+        self.top = np.full(3, -np.inf)
+        self.bottom = np.full(3, np.inf)
+        reach = np.abs(np.einsum("fa,fax->fax", self.half, self.axes)).sum(1) if len(mid) else np.zeros((0, 3))
+        self.lo, self.hi = self.mid - reach, self.mid + reach
+        if len(self.mid):
+            self.bottom, self.top = self.lo.min(0) - self.NEAR, self.hi.max(0) + self.NEAR
+
+    def dressing(self, tri: np.ndarray) -> np.ndarray:
+        """Which triangles [T, 3, 3] of a placed mesh are a dressing on a soft face."""
+        out = np.zeros(len(tri), bool)
+        if not len(self.mid) or not len(tri):
+            return out
+        lo, hi = tri.reshape(-1, 3).min(0), tri.reshape(-1, 3).max(0)
+        near = np.nonzero(((self.lo - self.NEAR < hi) & (self.hi + self.NEAR > lo)).all(1))[0]
+        if not len(near):
+            return out
+        area = np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1) / 2
+        for i in near:
+            at = tri - self.mid[i]
+            off = at @ self.axes[i, 2]
+            if np.abs(off).max() < self.NEAR and np.ptp(off) < 0.01:
+                # Panels are longer than the room is high: what of one lies past the face is under the floor or on the wall beside.
+                flat = at @ self.axes[i, :2].T
+                out |= np.array([a > 0 and _overlap(t, self.half[i, :2]) > self.MOSTLY * a for t, a in zip(flat, area)])
+        return out
 
 
 def _turn(a: np.ndarray, b: np.ndarray) -> float:

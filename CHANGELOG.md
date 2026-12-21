@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.16.1
+
+- Levels: windows, doors and drone hatches are open once their barricade is gone, and a hole in a soft wall can be
+  looked through. Two more things the maps' files hold are left out, by class (`removed` in the level's `.json`):
+  - `wall block`: the solid blocks the game builds its walls with and never draws, one in every opening of a wall and
+    one inside some soft walls;
+  - `dressing on a soft wall`: the panelling, stains and paper laid flat on a soft wall's or floor's face. The match
+    says which holes the shots made in the face and none in what is glued on it, so it closed them.
+- Window panes and lamp covers are glass: drawn see-through, as parts of the level of their own (`structure:... glass`,
+  `glass_triangles` in the level's `.json`). A closed window was a grey wall.
+
 ## 0.16.0
 
 - Every match is named by what it is: `<Map>/<Map>_<Mode>_<Type>[_<Event>-<Year>][_<TeamA>-vs-<TeamB>]_[<date>-]<id>`, for example
