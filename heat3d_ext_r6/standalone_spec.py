@@ -132,7 +132,7 @@ SPEC = Spec(
         key="r6siege", label="Rainbow Six Siege", find=_find, subdir="r6siege",
         maps=_maps, extract=_extract,
         existing_outputs=lambda out, m: [out / f"{m.id}.glb", out / f"{m.id}.json"],
-        output_version="0.1.0",
+        output_version="0.16.1",
         platforms=("windows-x64",),
     )],
     checks=_checks,

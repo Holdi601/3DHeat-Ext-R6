@@ -93,7 +93,8 @@ def test_no_oodle_is_a_failed_check(tmp_path, capsys):
 
 
 def test_the_old_maps_programs_folder_and_levels_carry_over(tmp_path, capsys):
-    """A game folder chosen in heat3d-r6-maps (before 0.8.0) is read, and the levels it built stay current."""
+    """A game folder chosen in heat3d-r6-maps (before 0.8.0) is read, and the levels it built are known: current
+    from the version that writes them as they are now, to be extracted again from an older one."""
     game = install(tmp_path)
     app_spec.save_settings("heat3d-r6-maps", {"games": {"r6siege": str(game)}})
     assert standalone_spec.SPEC.games[0].find(None) == game
@@ -105,11 +106,12 @@ def test_the_old_maps_programs_folder_and_levels_carry_over(tmp_path, capsys):
     bank = next(x for x in standalone_spec.SPEC.games[0].maps(game) if x.title == "Bank")
     for ext in (".glb", ".json"):
         (out / (bank.id + ext)).write_bytes(b"x")
-    m.record(game, bank, [out / (bank.id + ".glb"), out / (bank.id + ".json")], "0.3.0", None, tmp_path / "levels")
-    m.save()
-    _, text = run("status", "--json", capsys=capsys)
-    states = {x["id"]: x["state"] for x in json.loads(text)["games"][0]["maps"]}
-    assert states == {"r6_Bank": "current", "r6_Clubhouse": "new"}
+    for version, state in (("0.3.0", "outdated"), ("0.16.1", "current")):
+        m.record(game, bank, [out / (bank.id + ".glb"), out / (bank.id + ".json")], version, None, tmp_path / "levels")
+        m.save()
+        _, text = run("status", "--json", capsys=capsys)
+        states = {x["id"]: x["state"] for x in json.loads(text)["games"][0]["maps"]}
+        assert states == {"r6_Bank": state, "r6_Clubhouse": "new"}
     app_spec.save_settings("heat3d-r6", {"games": {"r6siege": str(tmp_path / "elsewhere")}})
     assert standalone_spec.SPEC.games[0].find(None) is None  # this program's own choice comes first
 

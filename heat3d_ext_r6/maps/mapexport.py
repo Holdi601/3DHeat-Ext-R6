@@ -12,8 +12,10 @@ mesh banks and the shared archives into a cache folder on your machine
 (`--cache`, resumable), and writes per map `r6_<Map>.glb` and `r6_<Map>.json`:
 
 - every placed mesh of the map, in the replays' frame (metres; the .glb holds
-  (x, z, y), the way the viewer draws the replay tables), so the players'
-  tracks stand on the floors;
+  (x, z, -y), the way the viewer draws the replay tables, and says so with the
+  mark `"frame": "right-handed"`; levels from before 0.19.0 held (x, z, y), in
+  mirror image, and the viewer turns those itself), so the players' tracks
+  stand on the floors;
 - parts named for the viewer: `ground:r6 <Map>` (surfaces facing up: floors,
   stairs, roofs, terrain) and `structure:r6 <Map>` (walls and everything
   else); breakable objects (barricades, wooden walls, furniture, glass...)
@@ -96,8 +98,6 @@ VOLUME = 20.0
 GROUND = 0.7
 #: Meshes reaching further than this from the map's middle are backdrop (sky, distant hills).
 REACH = 600.0
-#: The viewer's frame from the game's: (x, y, z) -> (x, z, y).
-SWAP = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1]], dtype=np.float64)
 
 
 def map_of(archive: str) -> tuple[str, str] | None:
@@ -415,7 +415,7 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                 # A mesh's levels of detail share one pool of corners: only those of the level drawn go in.
                 used, tris = np.unique(tris, return_inverse=True)
                 pos, tris = pos[used], tris.reshape(-1, 3)
-                shapes[shape] = (w.positions(pos[:, [0, 2, 1]]), pos, tris)
+                shapes[shape] = (w.positions(glb.viewer(pos)), pos, tris)
             acc, pos, tris = shapes[shape]
             facing = _normals_up(pos, tris, up)
             # A face written from both sides is one face (the viewer draws both): the side that looks up is kept.
@@ -423,19 +423,18 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
             _, first = np.unique(level.keys(pos[tris[order]]), axis=0, return_index=True)
             one = np.sort(order[first])
             tris, ground = tris[one], facing[one] >= GROUND
-            flipped = tris[:, [0, 2, 1]]  # the swap mirrors, so the winding turns
             see = level.among(level.keys(pos[tris]), panes[p.mesh]) if p.mesh in panes else np.zeros(len(tris), bool)
             ground &= ~see
             solid = ~ground & ~see
-            g = w.mesh(f"{p.mesh:x} ground", acc, flipped[ground]) if ground.any() else None
-            s = w.mesh(f"{p.mesh:x} structure", acc, flipped[solid]) if solid.any() else None
-            c = w.mesh(f"{p.mesh:x} glass", acc, flipped[see], w.glass()) if see.any() else None
+            g = w.mesh(f"{p.mesh:x} ground", acc, tris[ground]) if ground.any() else None
+            s = w.mesh(f"{p.mesh:x} structure", acc, tris[solid]) if solid.any() else None
+            c = w.mesh(f"{p.mesh:x} glass", acc, tris[see], w.glass()) if see.any() else None
             variants[key] = (g, s, c)
             variants[key + ("n",)] = (int(ground.sum()), int(solid.sum()), int(see.sum()))
         g, s, c = variants[key]
         ng, ns, nc = variants[key + ("n",)]
         counts["triangles_before_simplifying"] += len(m[1])
-        node_matrix = SWAP @ p.matrix.T @ SWAP
+        node_matrix = glb.TURN @ p.matrix.T @ glb.TURN.T
         label = f"r6 {name} @{world}" if world else f"r6 {name}"
         extras = None
         if plate:
@@ -473,14 +472,14 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     stem = file_stem(name)
     info = {
         "game": "r6siege", "map": name, "world_id": world, "archive": archive_key, "converter": {"name": "heat3d-r6-maps", "version": __version__},
-        "frame": "the replays' frame: metres, z up; the .glb holds (x, z, y) as the viewer draws r6 tables",
+        "frame": glb.FRAME, "coordinates": "here the replays' frame: metres, z up; the .glb holds (x, z, -y) as the viewer draws r6 tables",
         "parts": {"ground": f"ground:r6 {name} @{world}", "structure": f"structure:r6 {name} @{world}",
                   "breakable": f"ground:|structure:r6 {name} @{world} breakable <entity>"},
         **counts, "removed": removed, "sheets": sum(b["sheet"] for b in breakables.values()), "unique_meshes": len({k[0] for k in variants}), "detail": detail,
         "breakables": sorted(breakables.values(), key=lambda b: int(b["entity"])),
     }
     size = w.write(out / f"{stem}.glb", extras={"heat3d": {"game": "r6siege", "map": name, "world_id": world,
-                                                                     "archive": archive_key}})
+                                                                     "archive": archive_key, "frame": glb.FRAME}})
     info["bytes"] = size
     info["seconds"] = round(time.time() - t0, 1)
     (out / f"{stem}.json").write_text(json.dumps(info, indent=1), encoding="utf-8")

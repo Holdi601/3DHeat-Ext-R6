@@ -25,12 +25,15 @@ import numpy as np
 from . import glb
 
 CELL = 1.0
+#: A level from before 0.19.0, without the frame mark: (x, z, y), in mirror image.
 SWAP = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1]], dtype=np.float64)
 
 
 def triangles(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
     """Every triangle of a level in the replays' frame ([T, 3, 3]), and whether it is a breakable's or a plate's."""
     doc, blob = glb.read(path)
+    said = ((doc.get("asset") or {}).get("extras") or {}).get("heat3d") or {}
+    back = glb.TURN.T if said.get("frame") == glb.FRAME else SWAP
     tris, breakable = [], []
     cache: dict[int, np.ndarray] = {}
     for node in doc["nodes"]:
@@ -44,9 +47,8 @@ def triangles(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
             cache[mi] = pos[idx]
         local = cache[mi]
         m = np.array(node.get("matrix", np.eye(4).reshape(-1).tolist()), dtype=np.float64).reshape(4, 4).T
-        game = SWAP @ m @ SWAP  # back to the replays' frame (x, y, z up)
-        flat = local.reshape(-1, 3)[:, [0, 2, 1]]
-        world = flat @ game[:3, :3].T + game[:3, 3]
+        to = back @ m  # placed, then back to the replays' frame (x, y, z up)
+        world = local.reshape(-1, 3) @ to[:3, :3].T + to[:3, 3]
         tris.append(world.reshape(-1, 3, 3))
         name = node.get("name", "")
         breakable.append(np.full(len(local), " breakable " in name or name.endswith(" plate")))

@@ -450,7 +450,9 @@ reader gives a mark's `surface`, and the map version by the same world id.
 ### The level
 
 - Every placed mesh in the replays' own frame (metres, Z up; the `.glb` holds
-  `(x, z, y)`, the way the viewer draws R6 tables).
+  `(x, z, -y)`, the way the viewer draws R6 tables, and carries the mark
+  `"frame": "right-handed"`; levels made before 0.19.0 are in mirror image, and
+  the viewer turns them as it loads them).
 - Parts: `ground:r6 <Map> @<world id>` (surfaces facing up),
   `structure:r6 <Map> @<world id>` (the rest), each breakable object
   `... breakable <level-object id>` (the id a converted match gives a bullet

@@ -96,7 +96,7 @@ mesh banks and the shared archives into a cache folder on your machine
 (`--cache`, resumable), and writes per map `r6_<Map>.glb` and `r6_<Map>.json`:
 
 - every placed mesh of the map, in the replays' frame (metres; the .glb holds
-  (x, z, y), the way the viewer draws the replay tables), so the players'
+  (x, z, -y), the way the viewer draws the replay tables), so the players'
   tracks stand on the floors;
 - parts named for the viewer: `ground:r6 <Map>` (surfaces facing up: floors,
   stairs, roofs, terrain) and `structure:r6 <Map>` (walls and everything

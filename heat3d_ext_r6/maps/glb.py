@@ -18,6 +18,17 @@ from pathlib import Path
 import numpy as np
 
 
+#: The viewer's world is right-handed with y up: the game's (x, y, z), z up, is (x, z, -y) there: a turn, no mirror.
+TURN = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1]], dtype=np.float64)
+#: What a file says whose world is the right way round (`asset.extras.heat3d.frame`, a table's hints, a layouts file).
+FRAME = "right-handed"
+
+
+def viewer(pos: np.ndarray) -> np.ndarray:
+    """Points of the game's frame in the viewer's."""
+    return np.stack([pos[:, 0], pos[:, 2], -pos[:, 1]], axis=1)
+
+
 class Writer:
     def __init__(self) -> None:
         self.blob = bytearray()

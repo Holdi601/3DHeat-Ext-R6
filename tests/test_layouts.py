@@ -11,7 +11,7 @@ def test_a_known_map_gets_its_sites_as_stages():
     assert len(lay["objectives"]) == len(entry["sites"]) == len(lay["stageNames"])
     site = lay["objectives"][0]
     s = entry["sites"][site["name"]]
-    assert site["type"] == "bomb_site" and site["position"] == [s["x"], s["z"], s["y"]]
+    assert site["type"] == "bomb_site" and site["position"] == [s["x"], s["z"], -s["y"]] and doc["frame"] == "right-handed"
 
 
 def test_a_newer_version_takes_the_maps_sites_and_an_unknown_map_none():

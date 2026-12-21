@@ -4,7 +4,7 @@ Each map's bomb sites as a 3DHeat layout, for the maps heat3d-r6-maps (maps/) wr
 table (`sites.py`, `sites.json`: derived coordinates only).
 
 A level's `.json` (beside its `.glb`) names its map version (`world_id`); a version the table does not hold takes
-the map's newest that it does. Positions are the level's frame: the .glb holds the replays' (x, z, y).
+the map's newest that it does. Positions are the level's frame: the .glb holds the replays' (x, z, -y).
 """
 
 from __future__ import annotations
@@ -40,11 +40,11 @@ def level_layouts(meta: dict[str, Any], level: str, tool: str) -> dict[str, Any]
     for i, site in enumerate(names):
         s = sites[site]
         objectives.append({"type": "bomb_site", "name": site, "site": site, "team": None, "shape": "cylinder",
-                           "position": [s["x"], s["z"], s["y"]], "radius": s["r"], "height": 2.5,
+                           "position": [s["x"], s["z"], -s["y"]], "radius": s["r"], "height": 2.5,
                            "stage": i + 1, "from": s.get("from", ""), "rounds": s.get("rounds", 0)})
     return {"format": FORMAT, "version": 1, "game": "r6", "level": level, "map": meta.get("map"),
             "worldId": used, "source": tool, "units": "m", "up": "y",
-            "coordinates": "the level's frame: the replays' (x, z, y)",
+            "coordinates": "the level's frame: the replays' (x, z, -y)", "frame": "right-handed",
             "layouts": [{"id": "bomb", "name": "Bomb", "mode": "bomb", "aliases": ["secure", "hostage", "ranked"],
                          "stageNames": {str(i + 1): n for i, n in enumerate(names)},
                          "objectives": objectives, "zones": [], "spawns": []}]}

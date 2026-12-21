@@ -101,12 +101,13 @@ def test_placements_and_level(tmp_path):
     names = sorted(n["name"] for n in doc["nodes"])
     assert names == [f"ground:r6 Clubhouse @{WORLD_ID}", f"ground:r6 Clubhouse @{WORLD_ID} plate",
                      f"structure:r6 Clubhouse @{WORLD_ID} breakable {0x500302}"]
-    # The floor lands where the entity put it, in the viewer's frame (x, z, y).
+    # The floor lands where the entity put it, in the viewer's frame (x, z, -y): no mirror image, and the file says so.
     node = next(n for n in doc["nodes"] if n["name"] == f"ground:r6 Clubhouse @{WORLD_ID}")
     m = np.array(node["matrix"]).reshape(4, 4).T
     local = glb.accessor(doc, blob, doc["meshes"][node["mesh"]]["primitives"][0]["attributes"]["POSITION"])
     world = (np.c_[local, np.ones(len(local))] @ m.T)[:, :3]
-    assert np.allclose(world.min(0), (-65, 0.4, 85), atol=1e-3) and np.allclose(world.max(0), (-55, 0.4, 95), atol=1e-3)
+    assert np.allclose(world.min(0), (-65, 0.4, -95), atol=1e-3) and np.allclose(world.max(0), (-55, 0.4, -85), atol=1e-3)
+    assert np.linalg.det(m[:3, :3]) > 0 and doc["asset"]["extras"]["heat3d"]["frame"] == "right-handed"
     wall = next(n for n in doc["nodes"] if "breakable" in n["name"])
     assert wall["extras"]["r6"] == {"entity": str(0x500302), "group": "500202", "mesh": "500102"}
     saved = json.loads((out / "r6_Clubhouse.json").read_text())
@@ -363,6 +364,34 @@ def test_alignment_on_a_synthetic_level(tmp_path):
     h, _ = grid.heights(-60.0, 90.0)
     assert np.allclose(h, 0.4, atol=1e-4) and len(h) >= 1
     assert len(grid.heights(-80.0, 90.0)[0]) == 0
+
+
+def test_a_level_from_before_the_frame_mark_is_checked_as_it_lies(tmp_path):
+    from heat3d_ext_r6.maps import alignment
+
+    # One face, x 1..2, y 5..7, z 3: as levels were written, (x, z, y), and as they are.
+    game = np.array([(1.0, 5.0, 3.0), (2.0, 5.0, 3.0), (1.0, 7.0, 3.0)])
+    at = np.eye(4)
+    at[3, :3] = (10.0, 20.0, 1.0)
+    for name, there, frame, extras in (
+        ("old", alignment.SWAP, game[:, [0, 2, 1]], {"game": "r6siege"}),
+        ("new", glb.TURN, glb.viewer(game), {"game": "r6siege", "frame": glb.FRAME}),
+    ):
+        w = glb.Writer()
+        w.node("structure:r6 Test @1", w.mesh("m", w.positions(frame), np.array([[0, 1, 2]])), there @ at.T @ np.linalg.inv(there))
+        w.write(tmp_path / f"{name}.glb", extras={"heat3d": extras})
+        assert np.allclose(alignment.triangles(tmp_path / f"{name}.glb")[0][0], game + (10, 20, 1), atol=1e-5)
+
+
+def test_a_face_looks_the_way_it_did_in_the_game(tmp_path):
+    root = _world(tmp_path)
+    mapexport.build(level.Library(root), root / "datapc64_pvp04_clubhouse_mod", "Clubhouse", tmp_path, "pvp04_clubhouse")
+    doc, blob = glb.read(tmp_path / "r6_Clubhouse.glb")
+    node = next(n for n in doc["nodes"] if n["name"] == f"ground:r6 Clubhouse @{WORLD_ID}")
+    prim = doc["meshes"][node["mesh"]]["primitives"][0]
+    p = glb.accessor(doc, blob, prim["attributes"]["POSITION"])
+    a, b, c = p[glb.accessor(doc, blob, prim["indices"]).reshape(-1, 3)[0]]
+    assert np.cross(b - a, c - a)[1] > 0  # the floor's face looks up
 
 
 def test_game_folder_is_the_one_given(tmp_path, monkeypatch):

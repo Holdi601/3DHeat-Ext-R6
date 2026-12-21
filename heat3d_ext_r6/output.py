@@ -52,7 +52,10 @@ HINTS = {
     "version": 1,
     "kind": "r6-replay",
     "game": "Rainbow Six Siege",
-    "axes": {"up": "z", "flipX": False, "flipY": False, "flipZ": False, "scale": 1},
+    # The world drawn the right way round, and said so: a table without the mark is one from before 0.19.0, in mirror
+    # image, which the viewer turns itself (docs/axes-units-and-time.md there). The columns hold the game's own numbers.
+    "axes": {"up": "z", "flipX": False, "flipY": True, "flipZ": False, "scale": 1},
+    "frame": "right-handed",
     "entity": {"size": 0.6},
     "columns": {
         "x": "x", "y": "y", "z": "z",
@@ -710,7 +713,7 @@ def write(rounds: list[Round], folder: str | Path) -> Path:
             "x": pa.array(np.asarray(alle["x"], dtype=np.float32)),
             "y": pa.array(np.asarray(alle["y"], dtype=np.float32)),
             "z": pa.array(np.asarray(alle["z"], dtype=np.float32)),
-        }).replace_schema_metadata({"heat3d": json.dumps({"kind": "r6-replay-entities", "match": name})})
+        }).replace_schema_metadata({"heat3d": json.dumps({"kind": "r6-replay-entities", "match": name, "axes": HINTS["axes"], "frame": HINTS["frame"]})})
         pq.write_table(ent_t, folder / f"{name}.entities.parquet", compression="zstd", row_group_size=256_000)
     first = rounds[0]
     h = first.rec.header
