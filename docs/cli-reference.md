@@ -221,6 +221,6 @@ Part names of the synthetic test level (`<Map>` Clubhouse, made-up ids):
 
 ### `r6_<Map>.json`
 
-Top-level keys: `game`, `map`, `world_id`, `archive`, `converter`, `frame`, `parts`, `placements`, `skipped_far`, `skipped_broken`, `removed` (what is left out, by class: `engine helper` and `volume`, never shown by the game; `fragment`, the pieces a whole breakable object breaks into; `placed twice`), `sheets`, `ground_triangles`, `structure_triangles`, `breakable_parts`, `simplified_meshes`, `triangles_before_simplifying`, `plates`, `unique_meshes`, `detail`, `breakables`, `bytes`, `seconds`.
+Top-level keys: `game`, `map`, `world_id`, `archive`, `converter`, `frame`, `parts`, `placements`, `skipped_far`, `skipped_broken`, `removed` (what is left out, by class: `engine helper`, `volume` and `template`, never shown by the game; `site object`, the bombs and containers of every site at once; `rock in the building`, rocks of the surroundings cut off at the building; `fragment`, the pieces a whole breakable object breaks into; `placed twice`), `sheets`, `ground_triangles`, `structure_triangles`, `breakable_parts`, `simplified_meshes`, `triangles_before_simplifying`, `plates`, `unique_meshes`, `detail`, `breakables`, `bytes`, `seconds`.
 
 Each breakable: `entity`, `group`, `pieces`, `min`, `max`, `sheet` (a soft wall's or floor's own face), `matrix`, `shape`.

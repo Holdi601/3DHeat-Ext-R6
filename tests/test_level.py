@@ -299,3 +299,53 @@ def test_oodle_only_from_the_path_given(tmp_path, monkeypatch):
     not_a_dll.write_bytes(b"MZ" + b"\x00" * 200)
     with pytest.raises(oodle.OodleUnavailable):
         oodle.load(not_a_dll)
+
+
+def test_templates_site_objects_and_engine_shapes_are_not_the_maps(tmp_path):
+    root = _world(tmp_path)
+    folder = root / "datapc64_pvp04_clubhouse_mod"
+    other = root / "datapc64_pvp08_bank_mod"
+    other.mkdir()
+    index = json.loads((folder / "index.json").read_text())
+    before = mapexport.build(level.Library(root), folder, "Clubhouse", tmp_path / "before", "pvp04_clubhouse")
+    at = np.eye(4)
+    at[3, :3] = (1.0, 0.5, 0.0)
+    site = min(level.SITE_OBJECTS)
+    mesh = _mesh(0x500104, [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)])
+    extra = [
+        (0x500104, level.MESH, mesh),
+        (0x500206, level.WRAPPER, _resource(level.WRAPPER, 0x500206, b"\x00" * 9 + struct.pack("<Q", 0x500104))),
+        (0x400001, level.ENTITY, _entity(0x400001, at, 0x500206)),  # in every map's archive: the engine's template
+        (site, level.WRAPPER, _resource(level.WRAPPER, site, b"\x00" * 9 + struct.pack("<Q", 0x500104))),
+        (0x500308, level.ENTITY, _entity(0x500308, at, site)),  # a bomb of one of the sites
+        (0xE23, level.MESH, _mesh(0xE23, [(0, 0, 0), (9, 0, 0), (0, 9, 0)], [(0, 1, 2)])),
+        (0x500207, level.GROUP, _resource(level.GROUP, 0x500207, b"\x00" * 9 + struct.pack("<Q", 0xE23))),
+        (0x500309, level.ENTITY, _entity(0x500309, at, 0x500207)),  # a breakable group naming an engine shape
+    ]
+    for i, (rid, kind, body) in enumerate(extra):
+        (folder / f"more{i}.bin").write_bytes(body)
+        entry = {"entry": f"m{i}", "resources": [{"id": f"{rid:x}", "kind": f"{kind:08x}", "size": len(body), "file": f"more{i}.bin"}]}
+        index["entries"].append(entry)
+        if rid == 0x400001:
+            (other / f"more{i}.bin").write_bytes(body)
+            (other / "index.json").write_text(json.dumps({**index, "entries": [entry]}))
+    (folder / "index.json").write_text(json.dumps(index))
+    info = mapexport.build(level.Library(root), folder, "Clubhouse", tmp_path / "levels", "pvp04_clubhouse")
+    assert info["removed"] == {**before["removed"], "template": 1, "site object": 1, "engine helper": before["removed"].get("engine helper", 0) + 1}
+    assert info["placements"] == before["placements"]
+
+
+def test_a_rock_of_the_surroundings_ends_at_the_building():
+    # A cone, 40 m across and high, against a shell of the same size with straight walls.
+    ring = [(20 * np.cos(a), 20 * np.sin(a), 0.0) for a in np.linspace(0, 2 * np.pi, 12, endpoint=False)]
+    pos = np.array([*ring, (0, 0, 40.0)], dtype=np.float32)
+    tris = np.array([(i, (i + 1) % 12, 12) for i in range(12)])
+    assert level.is_landscape(pos, tris)
+    assert not level.is_landscape(pos * 0.2, tris)
+    box = np.array([(x, y, z) for x in (0, 40) for y in (0, 40) for z in (0, 40)], dtype=np.float32)
+    assert not level.is_landscape(box, np.array([(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1)]))
+    # The building: 10 x 10 m, 6 m high. A face through it is cut, one beside or above it is not.
+    hull = level.Hull(np.array([(x, y, z) for x in (0, 10) for y in (0, 10) for z in (0, 6)] + [(5, 5, 3)], dtype=np.float64))
+    assert len(hull.outline) == 4
+    faces = np.array([[(-5, 5, 2), (15, 5, 2), (5, 5, 5)], [(12, 0, 2), (20, 0, 2), (12, 9, 2)], [(0, 0, 9), (9, 0, 9), (0, 9, 9)]], dtype=np.float64)
+    assert hull.cuts(faces).tolist() == [True, False, False]

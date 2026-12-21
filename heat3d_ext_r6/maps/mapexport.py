@@ -207,7 +207,7 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     hidden: dict[int, str | None] = {}
     seen = []
     for p in placed:
-        why = None if p.group else level.invisible(lib, p.mesh, p.via, hidden)
+        why = "template" if p.entity in lib.templates else level.invisible(lib, p.mesh, p.via, hidden)
         if why:
             removed[why] = removed.get(why, 0) + 1
         else:
@@ -253,6 +253,11 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     placed = seen
     # The map's middle: where its pieces are placed.
     centre = np.median(np.array([p.matrix[3, :3] for p in placed]), axis=0) if placed else np.zeros(3)
+    # Rocks of the surroundings sunk into the building are hollow: from its rooms the game shows nothing of them (only
+    # their backs are there), the viewer, which draws both sides, would. Their faces inside it are left out.
+    rocks = {m for m, shape in meshes.items() if shape is not None and level.is_landscape(*shape)}
+    soft = [(meshes[p.mesh][0] @ p.matrix[:3, :3] + p.matrix[3, :3]) for p in placed if p.mesh in sheets and meshes.get(p.mesh)] if rocks else []
+    hull = level.Hull(np.concatenate(soft)) if soft else None
     w = glb.Writer()
     variants: dict[tuple, tuple[int | None, int | None]] = {}
     counts = {"placements": 0, "skipped_far": 0, "skipped_broken": 0, "ground_triangles": 0, "structure_triangles": 0,
@@ -279,10 +284,20 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
         up = rot[:, 2] / max(np.linalg.norm(rot[:, 2]), 1e-12)
         diag = float(np.linalg.norm(hi - lo))
         light = detail == "props" and not p.group and len(m[1]) > PROP_TRIANGLES and diag < PROP_SIZE
-        key = (p.mesh, tuple(np.round(up, 3)), light)
+        cut = None
+        if hull is not None and p.mesh in rocks:
+            cut = hull.cuts((m[0] @ p.matrix[:3, :3] + p.matrix[3, :3])[m[1]])
+            if cut.any():
+                removed["rock in the building"] = removed.get("rock in the building", 0) + 1
+                m = (m[0], m[1][~cut])
+                if cut.all():
+                    continue
+            else:
+                cut = None
+        key = (p.mesh, tuple(np.round(up, 3)), light and cut is None, *(() if cut is None else (p.entity,)))
         if key not in variants:
             pos, tris = m
-            if light:
+            if light and cut is None:
                 counts["simplified_meshes"] += 1
                 pos, tris = lighter(lib.read(p.mesh), pos, tris)
             facing = _normals_up(pos, tris, up)
@@ -335,7 +350,7 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
         "frame": "the replays' frame: metres, z up; the .glb holds (x, z, y) as the viewer draws r6 tables",
         "parts": {"ground": f"ground:r6 {name} @{world}", "structure": f"structure:r6 {name} @{world}",
                   "breakable": f"ground:|structure:r6 {name} @{world} breakable <entity>"},
-        **counts, "removed": removed, "sheets": sum(b["sheet"] for b in breakables.values()), "unique_meshes": len([k for k in variants if len(k) == 3]), "detail": detail,
+        **counts, "removed": removed, "sheets": sum(b["sheet"] for b in breakables.values()), "unique_meshes": len({k[0] for k in variants}), "detail": detail,
         "breakables": sorted(breakables.values(), key=lambda b: int(b["entity"])),
     }
     size = w.write(out / f"{stem}.glb", extras={"heat3d": {"game": "r6siege", "map": name, "world_id": world,

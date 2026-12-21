@@ -49,7 +49,11 @@ SHADER = 0xD01611C7
 BUILT_IN = 0x100000
 #: The shader of the maps' invisible volumes: bare unit cubes stretched over rooms and one flat sheet per storey in the
 #: building's outline. Its materials name no texture. Players walk through them all.
-VOLUME_SHADERS = frozenset({0x7CD9FF4E2})
+#: The second one draws the light shafts under lamps: open cones, a room high.
+VOLUME_SHADERS = frozenset({0x7CD9FF4E2, 0x30E4E179DF})
+#: What stands at every bomb site and secure area of a map at once: the two bombs' and the container's models (by their
+#: wrappers). A round has those of one site only.
+SITE_OBJECTS = frozenset({0x43BDB880, 0xD400732E})
 
 
 def head(body: bytes) -> tuple[int, int, int]:
@@ -70,12 +74,19 @@ class Library:
         self.root = Path(root)
         self.where: dict[int, tuple[Path, int]] = {}
         self._ids: dict[tuple[int, ...], np.ndarray] = {}
+        #: Entities two or more maps hold, under the same id and in the same place: the engine's own templates
+        #: (weapon parts, gadgets) laid out round the world's origin in every map.
+        self.templates: set[int] = set()
+        entities: dict[int, Path] = {}
         wanted = {f"{k:08x}" for k in kinds}
         for idx in sorted(self.root.glob("*/index.json")):
             doc = json.loads(idx.read_text(encoding="utf-8"))
             for e in doc["entries"]:
                 for r in e["resources"]:
-                    if r["kind"] in wanted:
+                    if r["kind"] == f"{ENTITY:08x}" and "_pvp" in idx.parent.name:
+                        if entities.setdefault(int(r["id"], 16), idx) != idx:
+                            self.templates.add(int(r["id"], 16))
+                    elif r["kind"] in wanted:
                         self.where.setdefault(int(r["id"], 16), (idx.parent / r["file"], int(r["kind"], 16)))
 
     def kind(self, rid: int) -> int | None:
@@ -217,10 +228,13 @@ def invisible(lib: Library, mesh: int, holder: int, cache: dict[int, str | None]
     Why a placed mesh is never seen in the game, or None for one that is:
 
     - "engine helper": one of the engine's built-in shapes, or drawn only with a built-in material;
-    - "volume": drawn only with untextured materials on a volume shader (`VOLUME_SHADERS`).
+    - "volume": drawn only with untextured materials on a volume shader (`VOLUME_SHADERS`);
+    - "site object": the bombs and containers of every site (`SITE_OBJECTS`).
     """
     if mesh < BUILT_IN:
         return "engine helper"
+    if holder in SITE_OBJECTS:
+        return "site object"
     if holder not in cache:
         cache[holder] = None
         if lib.kind(holder) == WRAPPER:
@@ -269,6 +283,58 @@ def fragments(shapes: dict[int, tuple[np.ndarray, np.ndarray]]) -> set[int]:
         if any((lo >= r[3] - _PAST).all() and (hi <= r[4] + _PAST).all() and not faces.isdisjoint(r[5]) for r in rows[:i]):
             out.add(mesh)
     return out
+
+
+def is_landscape(pos: np.ndarray, tris: np.ndarray) -> bool:
+    """
+    Whether a mesh is a rock of the surroundings: over LANDSCAPE metres in every direction and hardly any face along
+    its axes (a building's shell has nearly all of them so, terrain is flat).
+    """
+    if not len(tris):
+        return False
+    t = pos[tris].astype(np.float64)
+    p = t.reshape(-1, 3)
+    if (p.max(0) - p.min(0)).min() < LANDSCAPE:
+        return False
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    size = np.linalg.norm(n, axis=1)
+    straight = size[np.abs(n).max(1) > 0.985 * size].sum()
+    return bool(straight < 0.2 * size.sum())
+
+
+LANDSCAPE = 20.0
+
+
+def _turn(a: np.ndarray, b: np.ndarray) -> float:
+    return float(a[0] * b[1] - a[1] * b[0])
+
+
+class Hull:
+    """The building: the outline (convex, seen from above) and the height of its soft walls and floors."""
+
+    def __init__(self, points: np.ndarray):
+        p = np.unique(np.round(points[:, :2], 2), axis=0)
+        self.low, self.high = float(points[:, 2].min()) + 0.3, float(points[:, 2].max()) - 0.3
+        order = p[np.lexsort((p[:, 1], p[:, 0]))]
+
+        def half(rows: np.ndarray) -> list[np.ndarray]:
+            out: list[np.ndarray] = []
+            for r in rows:
+                while len(out) > 1 and _turn(out[-1] - out[-2], r - out[-1]) <= 0:
+                    out.pop()
+                out.append(r)
+            return out[:-1]
+
+        self.outline = np.array(half(order) + half(order[::-1]))
+
+    def cuts(self, tri: np.ndarray) -> np.ndarray:
+        """Which of [T, 3, 3] triangles reach into it (corners, edges' middles and centre)."""
+        q = np.concatenate([tri, (tri + tri[:, [1, 2, 0]]) / 2, tri.mean(1, keepdims=True)], axis=1)
+        inside = (q[..., 2] > self.low) & (q[..., 2] < self.high)
+        a, b = self.outline, np.roll(self.outline, -1, axis=0)
+        for (ax, ay), (bx, by) in zip(a, b):
+            inside &= (bx - ax) * (q[..., 1] - ay) - (by - ay) * (q[..., 0] - ax) > 0
+        return inside.any(1)
 
 
 #: Records inside a group that builds its own shape (`sheet`): `..f8 fb, u32 0`, then one of these types.

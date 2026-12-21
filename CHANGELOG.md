@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.14.2
+
+- More of what the levels had and the maps have not is left out, by class (`removed` in the level's `.json`):
+  - `template`: weapon parts and gadgets the engine lays out round the world's origin in every map, under the same
+    ids (145 of them in all 26 maps);
+  - `site object`: the bombs and containers of all four sites at once (a round has one site's; the match says which);
+  - `volume`: also the light shafts under lamps (cones a room high, Theme Park 15, Skyscraper 2);
+  - `engine helper`: also where a breakable object names one (bars 400-500 m long through Oregon and Chalet);
+  - `rock in the building`: the faces of the surroundings' rocks that reach into the building (Fortress: 12 rocks up
+    to 150 m high). They are hollow and only their backs are inside, which the game never draws.
+- Measured with 200,000 steps of players a map, a surface through the body: Fortress 7.8 -> 1.2 %, Oregon 3.7 -> 1.0 %,
+  Skyscraper 9.8 -> 2.5 %, Chalet 5.0 -> 1.4 % (0.13.0 -> now). What is left is mostly railings, window frames and
+  ledges players climb over.
+
 ## 0.14.1
 
 - A breakable object is built once: the game's record names the whole object and every piece it breaks into, and
