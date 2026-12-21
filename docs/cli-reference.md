@@ -80,7 +80,7 @@ for your personal analysis: do not share or redistribute them.
 ```text
 usage: heat3d-r6-maps map [-h] [--all] [--out OUT] [--oodle OODLE] [--game GAME]
                           [--cache CACHE] [--unpacked UNPACKED] [--force] [--list]
-                          [--detail {instanced,props,full}] [--full]
+                          [--detail {props,instanced,full}] [--full]
                           [maps ...]
 
 heat3d-r6-maps map: your own Siege installation's maps as 3D levels for the
@@ -134,12 +134,12 @@ options:
   --unpacked UNPACKED   use archives unpacked earlier (`unpack`) instead of unpacking
   --force               rebuild levels that exist already
   --list                list the maps found and stop
-  --detail {instanced,props,full}
-                        instanced (default): every mesh exact, props once in each of
-                        the game's levels of detail, every copy an instance the viewer
-                        draws at the level its distance asks for; props: detailed
-                        props replaced by a lighter shape; full: every mesh exact,
-                        melted in
+  --detail {props,instanced,full}
+                        props (default): detailed props replaced by a lighter shape;
+                        instanced: every mesh exact, props once in each of the game's
+                        levels of detail, every copy an instance the viewer draws at
+                        the level its distance asks for (drawn solid by the viewer for
+                        now); full: every mesh exact, melted in
   --full                the same as --detail full
 ```
 
@@ -228,6 +228,6 @@ Part names of the synthetic test level (`<Map>` Clubhouse, made-up ids):
 
 ### `r6_<Map>.json`
 
-Top-level keys: `game`, `map`, `world_id`, `archive`, `converter`, `frame`, `parts`, `placements`, `skipped_far`, `skipped_broken`, `ground_triangles`, `structure_triangles`, `breakable_parts`, `simplified_meshes`, `triangles_before_simplifying`, `plates`, `glass_triangles`, `instanced_kinds`, `instanced_placements`, `instanced_mirrored`, `instanced_left_out`, `instanced_triangles_finest`, `instanced_triangles_coarsest`, `instanced_triangles_in_file`, `removed`, `sheets`, `unique_meshes`, `detail`, `breakables`, `bytes`, `seconds`.
+Top-level keys: `game`, `map`, `world_id`, `archive`, `converter`, `frame`, `parts`, `placements`, `skipped_far`, `skipped_broken`, `ground_triangles`, `structure_triangles`, `breakable_parts`, `simplified_meshes`, `triangles_before_simplifying`, `plates`, `glass_triangles`, `removed`, `sheets`, `unique_meshes`, `detail`, `breakables`, `bytes`, `seconds`.
 
 Each breakable: `entity`, `group`, `pieces`, `min`, `max`, `sheet`, `matrix`, `shape`.

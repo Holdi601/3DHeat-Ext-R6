@@ -456,10 +456,11 @@ reader gives a mark's `surface`, and the map version by the same world id.
   `... breakable <level-object id>` (the id a converted match gives a bullet
   mark's `surface`), and the wide untextured ground plates `... plate`.
 - The world id is the replays' `worldid`; it changes when a map is reworked.
-- Every mesh is exact; props are written once in each of the game's levels of
+- Detailed props are replaced by a lighter shape by default (`--detail props`);
+  `--detail instanced` writes them exact, once in each of the game's levels of
   detail, every copy an instance the viewer draws at the level its distance
-  asks for (`--detail props` simplifies them instead, `--detail full` melts
-  them in); the building and the breakables keep their exact geometry.
+  asks for; `--detail full` melts them in exact. The building and the
+  breakables keep their exact geometry.
 - The `.json`: the map, its world id and archive, counts, and every breakable
   with its id, bounds and a rough shape (`wall`, `floor`, `object`).
 

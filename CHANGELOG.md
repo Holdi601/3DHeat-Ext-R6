@@ -2,15 +2,16 @@
 
 ## 0.18.0
 
-- Levels keep the game's own props: furniture, trees and clutter are no longer replaced by a lighter shape. Each prop
-  mesh is written once in every level of detail the game has for it, every copy an instance
+- `--detail instanced` keeps the game's own props: furniture, trees and clutter are not replaced by a lighter
+  shape. Each prop mesh is written once in every level of detail the game has for it, every copy an instance
   (`props:r6 <Map> @<version> <mesh>`, glTF `EXT_mesh_gpu_instancing`, `extras.lods`, `extras.lodDistances`), so the
   3DHeat viewer draws each copy at the level its distance asks for and its Level detail: Full shows the game's finest
   everywhere. The game's files hold no switch distances, so they are estimated by one rule (a level ends where its
   triangles would average under 8 square pixels on a 1080-pixel, 60-degree view; `extras.lodDistanceSource`).
   Mirrored copies get a kind of their own, stretched ones their exact rows (`_ROW0..2`). The building and the
-  breakables are written as before. `--detail props` keeps the old simplified props, `--detail full` melts every
-  mesh in exactly.
+  breakables are written as before. The default stays `--detail props` (simplified props) until the 3DHeat viewer
+  draws instanced kinds with the structures' see-through look (the kinds carry `extras.drawAs = "structure"`);
+  `--detail full` melts every mesh in exactly.
 
 ## 0.17.5
 

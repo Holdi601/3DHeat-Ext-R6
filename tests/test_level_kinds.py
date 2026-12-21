@@ -86,8 +86,10 @@ def _rounded(points) -> set:
 
 def test_props_become_kinds_in_their_levels_of_detail(tmp_path):
     root, folder = _props_world(tmp_path)
-    info = mapexport.build(level.Library(root), folder, "Clubhouse", tmp_path / "inst", "pvp04_clubhouse")
+    info = mapexport.build(level.Library(root), folder, "Clubhouse", tmp_path / "inst", "pvp04_clubhouse",
+                           detail="instanced")
     assert info["detail"] == "instanced"
+    assert mapexport.DEFAULT_DETAIL == "props"  # until the viewer draws kinds as see-through structures
     assert info["instanced_kinds"] == 2 and info["instanced_placements"] == 4 and info["instanced_mirrored"] == 1
     assert info["instanced_triangles_finest"] == 4 * 12 and info["instanced_triangles_coarsest"] == 4 * 4
     doc, blob = glb.read(tmp_path / "inst" / "r6_Clubhouse.glb")

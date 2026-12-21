@@ -85,8 +85,11 @@ PROP_TRIANGLES = 1500
 PROP_SIZE = 15.0
 PROP_BUDGET = 600
 #: `build`'s ways of writing the props (see there).
-DETAILS = ("instanced", "props", "full")
-DEFAULT_DETAIL = "instanced"
+#: "props" stays the default until the 3DHeat viewer draws an instanced kind with the structures' see-through look
+#: (R6 replays show the building at 0.2-0.25 opacity; instanced kinds are drawn solid, so furniture would hide
+#: the players behind it). The kinds already carry extras.drawAs = "structure" for that.
+DETAILS = ("props", "instanced", "full")
+DEFAULT_DETAIL = "props"
 #: Meshes this wide or wider drawn only with untextured materials are the ground plates (their own part).
 VOLUME = 20.0
 #: A face whose normal points at least this far up is ground (walkable).
@@ -520,9 +523,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--force", action="store_true", help="rebuild levels that exist already")
     ap.add_argument("--list", action="store_true", help="list the maps found and stop")
     ap.add_argument("--detail", choices=DETAILS, default=DEFAULT_DETAIL,
-                    help="instanced (default): every mesh exact, props once in each of the game's levels of detail, "
-                         "every copy an instance the viewer draws at the level its distance asks for; props: detailed "
-                         "props replaced by a lighter shape; full: every mesh exact, melted in")
+                    help="props (default): detailed props replaced by a lighter shape; instanced: every mesh exact, props once "
+                         "in each of the game's levels of detail, every copy an instance the viewer draws at the "
+                         "level its distance asks for (drawn solid by the viewer for now); full: every mesh exact, "
+                         "melted in")
     ap.add_argument("--full", action="store_true", help="the same as --detail full")
     args = ap.parse_args(argv)
 

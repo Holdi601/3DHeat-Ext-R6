@@ -55,7 +55,7 @@ the same number a match gives a bullet mark's `surface`, so a mark and the
 object it hit can be matched. The `.json` lists every breakable object with
 its id, bounds and a rough `shape` (`wall`, `floor` or `object`).
 
-Every mesh keeps its exact shape (since 0.18.0). The props - furniture,
+With `--detail instanced` (0.18.0) every mesh keeps its exact shape. The props - furniture,
 trees, clutter: meshes under 15 m across that are not part of a breakable
 object and that the game has coarser levels of detail for (or that have more
 than 1,500 triangles) - are written once in every level of detail the game
@@ -70,8 +70,10 @@ drawn until its triangles would average under 8 square pixels on a
 one level and more than 1,500 triangles gets a simplified shape as its
 coarser one. A copy the game mirrors is in a kind of its own (`... mirrored`).
 The building and every breakable object stay as before (ground, structure,
-glass). `--detail props` replaces the detailed props by a lighter shape instead
-(the default before 0.18.0), `--detail full` (or `--full`) melts every mesh in
+glass). The viewer draws instanced kinds solid for now, not with the
+building's see-through look, so the default stays `--detail props`, which
+replaces the detailed props by a lighter shape instead,
+`--detail full` (or `--full`) melts every mesh in
 exactly.
 
 ## In the viewer
