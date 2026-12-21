@@ -71,7 +71,8 @@
           "heat3d-r6-replay",
           "heat3d-r6"
         ],
-        "output": "parquet"
+        "output": "parquet",
+        "currentFrom": "0.15.1"
       }
     }
   ],

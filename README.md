@@ -517,6 +517,13 @@ The models stay on your machine for your personal analysis.
 The Watcher (3DHeat-Watcher) can later call this tool for new MatchReplay
 files as an optional step; not wired yet.
 
+## What the files are called
+
+Every match is named by what it is: `<Map>/<Map>_<Mode>_<Type>[_<Event>-<Year>][_<TeamA>-vs-<TeamB>]_[<date>-]<id>`, for example
+`Clubhouse/Clubhouse_Bomb_Ranked_2026-04-01-203727.3dheat`. Sorted by name, the matches that belong together
+stand together, so a group is picked and loaded in one go. `_` stands only between the fields; what a file does not say is
+`unknown-mode` or `unknown-type`, never a guess; event and teams are there only when the file names them.
+
 ## Licence
 
 MIT. The tool is meant for non-commercial, personal analysis. Replays, game

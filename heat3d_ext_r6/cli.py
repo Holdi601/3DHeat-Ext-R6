@@ -25,6 +25,7 @@ import zipfile
 from pathlib import Path
 
 from . import __version__, container, output
+from .match_name import settle
 from .rec import read
 from .round import read_round
 
@@ -83,13 +84,14 @@ def convert(files: list[Path], out: Path, loose: bool = False) -> Path | None:
         return None
     data = output.write(rounds, out)
     if loose:
-        return data
+        return settle(data, out, "r6")[0]
     first = rounds[0]
-    return container.pack(data, {
+    data = container.pack(data, {
         "game": "r6siege", "source": "match replay", "converter": {"name": "heat3d-r6-replay", "version": __version__},
         "match": output.match_name(rounds), "map": first.map, "mode": first.mode,
         "started": first.rec.header.get("datetime"),
     })
+    return settle(data, out, "r6")[0]
 
 
 def main(argv: list[str] | None = None) -> int:

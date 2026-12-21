@@ -37,4 +37,5 @@ def test_a_zip_inside_the_bundle(tmp_path):
         z.writestr("2. A VS B.zip", inner.getvalue())
     out = tmp_path / "out"
     assert cli.main([str(bundle), "-o", str(out), "--loose"]) == 0
-    assert list(out.glob("*.parquet"))
+    table = next(out.glob("Clubhouse/Clubhouse_*.parquet"))  # <Map>/<Map>_<Mode>_<Type>_..._<id>
+    assert table.with_name(table.name.split(".")[0] + ".match.json").is_file()

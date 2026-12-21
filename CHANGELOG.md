@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.16.0
+
+- Every match is named by what it is: `<Map>/<Map>_<Mode>_<Type>[_<Event>-<Year>][_<TeamA>-vs-<TeamB>]_[<date>-]<id>`, for example
+  `Clubhouse/Clubhouse_Bomb_Ranked_2026-04-01-203727.3dheat`. Sorted by name, the matches that belong together
+  stand together, so a group is picked and loaded in one go. `_` stands only between the fields; what a file does not say is
+  `unknown-mode` or `unknown-type`, never a guess; event and teams are there only when the file names them.
+- Matches converted by 0.15.1 stay up to date in the 3DHeat Library: they hold the same, only their names are older.
+
 ## 0.15.1
 
 - A hatch somebody dropped through has fallen: the `level` member says so (`fall`: the part, and the last hit before),
