@@ -30,7 +30,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import callouts as callout_mod, catalog, game, items, loadout, units as units_mod, validate
+from . import callouts as callout_mod, catalog, damage, game, items, loadout, units as units_mod, validate
 from .rec import Rec, packets, position
 
 NAME = b"\x22\x07\x94\x9b\xdc"
@@ -80,6 +80,7 @@ class Event:
     left: float | None = None  # a plant or defuse attempt: the defuser's timer when it stopped, seconds
     of: float | None = None  # ... and when it started
     confidence: float | None = None  # for an inferred player: 1 / the number of players who fit
+    fitted: object = None  # a reinforcement or barricade: `damage.Fitted`
 
 
 @dataclass
@@ -112,6 +113,9 @@ class Round:
     uses: list = field(default_factory=list)  # shots, reloads, ability and gadget uses (`items.py`)
     dropped: dict = field(default_factory=dict)  # kind -> position samples dropped as no place (`validate.py`)
     units: dict = field(default_factory=dict)  # object -> units.Unit: what each drone or gadget is, its life (`units.py`)
+    life: dict = field(default_factory=dict)  # each player's object -> units.Life
+    hits: list = field(default_factory=list)  # hits on the level (`damage.py`)
+    fitted: list = field(default_factory=list)  # reinforcements and barricades (`damage.py`)
 
     def owner(self, obj: int) -> Player | None:
         for p in self.players:
@@ -516,7 +520,10 @@ def read_round(rec: Rec) -> Round:
     # Where everyone is, in callouts; then the plant and defuse attempts, with who made them.
     timelines = callout_mod.read(rec, players, tracks)
     events.extend(_attempts(getattr(rec, "_timers", []), players, tracks, roles, timelines, site, events))
-    events.extend(_reinforcements(rec, players, tracks, roles, events))
+    # What happened to the level (`damage.py`); where the recording does not say it, only when a reinforcement was made.
+    hits, fitted = _level(rec, players, tracks, roles)
+    counted = _reinforcements(rec, players, tracks, roles, events)
+    events.extend(_placed(fitted, counted) or counted)
     events.sort(key=lambda e: (e.tick if e.tick is not None else 1 << 40))
     if any(e.kind == "plant" for e in events) and not roles:
         planter = next(e.player for e in events if e.kind == "plant")
@@ -589,6 +596,8 @@ def read_round(rec: Rec) -> Round:
     r.uses = uses(rec, players)
     r.dropped = dropped
     r.units = unit_of
+    r.life = life
+    r.hits, r.fitted = hits, fitted
     return r
 
 
@@ -668,6 +677,30 @@ REINFORCEMENTS = re.compile(rb"\x23(....)\x00\x00\x00\x00\x67\xde\x20\xf8\x04", 
 #: Ticks around the count's drop through which the reinforcing player stands still (reinforcing takes seconds).
 REINFORCE_BEFORE = 0
 REINFORCE_AFTER = 90
+
+
+def _level(rec: Rec, players: list[Player], tracks: dict, roles: dict[int, str]) -> tuple[list, list]:
+    try:
+        hits, fitted = damage.read(rec)
+    except Exception as e:  # noqa: BLE001  (a packet not understood never costs the round)
+        print(f"  the level's damage was not read ({type(e).__name__}: {e})", file=sys.stderr)
+        return [], []
+    bodies = [(p, tracks[o]) for p in players for o, k in p.objects.items() if k == "operator" and tracks.get(o)]
+    fitted = [f for f in fitted if f.kind]
+    damage.who(fitted, {p.name: t for p, t in bodies if roles.get(p.team) == "defense"})
+    damage.cleared(fitted, hits, [t for _p, t in bodies])
+    return hits, fitted
+
+
+def _placed(fitted: list, counted: list[Event]) -> list[Event]:
+    """A `reinforce` or `barricade` event for each thing put on a slot, with the team's count left where it adds up."""
+    walls = [f for f in fitted if f.kind != "barricade"]
+    left = [e.text for e in sorted(counted, key=lambda e: e.tick or 0)]
+    out = [Event("barricade", f.tick, None, player=f.player, fitted=f) for f in fitted if f.kind == "barricade"]
+    for i, f in enumerate(walls):
+        out.append(Event("reinforce", f.tick, None, player=f.player, text=left[i] if len(left) == len(walls) else None,
+                         fitted=f))
+    return out if walls or not counted else []
 
 
 def _reinforcements(rec: Rec, players: list[Player], tracks: dict, roles: dict[int, str],

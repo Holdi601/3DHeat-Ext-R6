@@ -155,6 +155,17 @@ def simplify(pos: np.ndarray, tris: np.ndarray) -> tuple[np.ndarray, np.ndarray]
     return best
 
 
+def lighter(body: bytes, pos: np.ndarray, tris: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """A detailed prop's lighter shape: the game's own finest level of detail within PROP_TRIANGLES, else `simplify`."""
+    table = level.lod_table(body)
+    if table is not None:
+        for lod in range(1, level.levels(body)):
+            p, t = level.decode_mesh(body, lod)
+            if len(t) and len(t) <= PROP_TRIANGLES:
+                return p, t
+    return simplify(pos, tris)
+
+
 def shape_of(extent) -> str:
     """What a breakable object's bounds look like: a wall, a floor or hatch, or an object (furniture, glass...)."""
     across, thin, high = max(extent[0], extent[1]), min(extent[0], extent[1]), extent[2]
@@ -191,13 +202,32 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     t0 = time.time()
     world = world_of(folder)
     placed = level.placements(lib, folder)
+    # What the game never shows: its own helper shapes and the invisible volumes (phantom walls, storey-wide sheets).
+    removed: dict[str, int] = {}
+    hidden: dict[int, str | None] = {}
+    seen = []
+    for p in placed:
+        why = None if p.group else level.invisible(lib, p.mesh, p.via, hidden)
+        if why:
+            removed[why] = removed.get(why, 0) + 1
+        else:
+            seen.append(p)
+    placed = seen
+    sheets: set[int] = set()
     meshes: dict[int, tuple[np.ndarray, np.ndarray] | None] = {}
     bounds: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     for p in placed:
         if p.mesh in meshes:
             continue
         try:
-            pos, tris = level.decode_mesh(lib.read(p.mesh))
+            if p.mesh == p.via:  # a soft wall's or floor's face: the group is its own shape
+                sheets.add(p.mesh)
+                found = level.sheet(lib.read(p.mesh))
+                if found is None:
+                    raise ValueError("group without a shape")
+                pos, tris = found
+            else:
+                pos, tris = level.decode_mesh(lib.read(p.mesh))
             meshes[p.mesh] = (pos, tris) if len(tris) else None
             if len(tris):
                 bounds[p.mesh] = (pos.min(0), pos.max(0))
@@ -236,7 +266,7 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
             pos, tris = m
             if light:
                 counts["simplified_meshes"] += 1
-                pos, tris = simplify(pos, tris)
+                pos, tris = lighter(lib.read(p.mesh), pos, tris)
             ground = _normals_up(pos, tris, up) >= GROUND
             acc = w.positions(pos[:, [0, 2, 1]])
             flipped = tris[:, [0, 2, 1]]  # the swap mirrors, so the winding turns
@@ -256,8 +286,12 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
         if p.group:
             label += f" breakable {p.entity}"
             extras = {"r6": {"entity": str(p.entity), "group": f"{p.via:x}", "mesh": f"{p.mesh:x}"}}
+            if p.mesh in sheets:
+                extras["r6"]["sheet"] = True
             b = breakables.setdefault(p.entity, {"entity": str(p.entity), "group": f"{p.via:x}", "pieces": 0,
-                                                 "min": wlo.tolist(), "max": whi.tolist()})
+                                                 "min": wlo.tolist(), "max": whi.tolist(), "sheet": False,
+                                                 "matrix": [round(float(v), 5) for v in p.matrix[:, :3].reshape(-1)]})
+            b["sheet"] = b["sheet"] or p.mesh in sheets
             b["pieces"] += 1
             b["min"] = np.minimum(b["min"], wlo).round(3).tolist()
             b["max"] = np.maximum(b["max"], whi).round(3).tolist()
@@ -278,7 +312,7 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
         "frame": "the replays' frame: metres, z up; the .glb holds (x, z, y) as the viewer draws r6 tables",
         "parts": {"ground": f"ground:r6 {name} @{world}", "structure": f"structure:r6 {name} @{world}",
                   "breakable": f"ground:|structure:r6 {name} @{world} breakable <entity>"},
-        **counts, "unique_meshes": len([k for k in variants if len(k) == 3]), "detail": detail,
+        **counts, "removed": removed, "sheets": sum(b["sheet"] for b in breakables.values()), "unique_meshes": len([k for k in variants if len(k) == 3]), "detail": detail,
         "breakables": sorted(breakables.values(), key=lambda b: int(b["entity"])),
     }
     size = w.write(out / f"{stem}.glb", extras={"heat3d": {"game": "r6siege", "map": name, "world_id": world,

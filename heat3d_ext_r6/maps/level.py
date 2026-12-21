@@ -43,6 +43,13 @@ WORLD = 0xB4F9751B
 #: A material (named by wrappers after their mesh) and the texture slots it names.
 MATERIAL = 0x505A2021
 TEXTURE = 0x87CE3D94
+#: The shader template a material is built on.
+SHADER = 0xD01611C7
+#: Ids below this are the engine's own built-in resources, not the map's.
+BUILT_IN = 0x100000
+#: The shader of the maps' invisible volumes: bare unit cubes stretched over rooms and one flat sheet per storey in the
+#: building's outline. Its materials name no texture. Players walk through them all.
+VOLUME_SHADERS = frozenset({0x7CD9FF4E2})
 
 
 def head(body: bytes) -> tuple[int, int, int]:
@@ -59,7 +66,7 @@ def head(body: bytes) -> tuple[int, int, int]:
 class Library:
     """Every unpacked archive's resources by id (`unpack.py`'s folders)."""
 
-    def __init__(self, root: str | Path, kinds: tuple[int, ...] = (MESH, WRAPPER, GROUP, MATERIAL, TEXTURE)):
+    def __init__(self, root: str | Path, kinds: tuple[int, ...] = (MESH, WRAPPER, GROUP, MATERIAL, TEXTURE, SHADER)):
         self.root = Path(root)
         self.where: dict[int, tuple[Path, int]] = {}
         self._ids: dict[tuple[int, ...], np.ndarray] = {}
@@ -100,8 +107,58 @@ def refs(body: bytes, ids: np.ndarray, start: int = 0) -> list[tuple[int, int]]:
     return sorted(out)
 
 
-def decode_mesh(body: bytes) -> tuple[np.ndarray, np.ndarray]:
-    """(positions float32 [V, 3], triangles int32 [T, 3]) of a mesh's first level of detail."""
+#: Triangles per cluster in a clustered mesh's index buffer (`lod_table`).
+CLUSTER = 64
+
+
+def lod_table(body: bytes) -> np.ndarray | None:
+    """
+    A clustered mesh's submesh table: one row per (level of detail, submesh),
+    levels one after the other, `[_, _, vertices, first cluster, clusters,
+    material slot, _, _, _]`; None for a mesh without one.
+
+    Clustered meshes (header word 6 is 1 or 2) cut the triangles into
+    clusters of CLUSTER (padded with repeats). Every level of detail is in
+    the same index buffer over a shared vertex pool, the finest first. After
+    the vertices and the indices come four more blocks (their byte sizes are
+    header words 10-13: a second vertex stream, a third, 44 bytes and 256
+    bytes per cluster), then this table: header word 17 levels of word 19
+    submeshes each, 9 u32 a row. Checked on every clustered mesh of the
+    installation: the rows cover the clusters 0..n in order.
+    """
+    kind, _, at = head(body)
+    if kind != MESH or at + 108 > len(body):
+        return None
+    w = struct.unpack_from("<24I", body, at + 12)
+    if w[6] not in (1, 2):
+        return None
+    lods, per = w[17], w[19]
+    off = at + 108 + w[8] + w[9] + w[10] + w[11] + w[12] + w[13]
+    if not (1 <= lods <= 16 and 1 <= per <= 256) or off + lods * per * 36 > len(body):
+        return None
+    rows = np.frombuffer(body, "<u4", count=lods * per * 9, offset=off).reshape(lods * per, 9).astype(np.int64)
+    first, count = rows[:, 3], rows[:, 4]
+    clusters = -(-w[9] // (CLUSTER * 6))
+    if first[0] != 0 or np.any(first[1:] != first[:-1] + count[:-1]) or first[-1] + count[-1] > clusters:
+        return None
+    return rows
+
+
+def levels(body: bytes) -> int:
+    """How many levels of detail a mesh holds."""
+    table = lod_table(body)
+    return 1 if table is None else struct.unpack_from("<24I", body, head(body)[2] + 12)[17]
+
+
+def decode_mesh(body: bytes, lod: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """
+    (positions float32 [V, 3], triangles int32 [T, 3]) of one level of detail
+    of a mesh (0, the finest, by default).
+
+    A clustered mesh holds all its levels of detail in one index buffer
+    (`lod_table`); drawing them all put a coarse shell over every detailed
+    model (a box around a chair, a flat sheet across an open doorway).
+    """
     kind, _, at = head(body)
     if kind != MESH:
         raise ValueError(f"not a mesh ({kind:#x})")
@@ -114,6 +171,13 @@ def decode_mesh(body: bytes) -> tuple[np.ndarray, np.ndarray]:
     q = np.frombuffer(body, "<i2", count=count * 4, offset=buf).reshape(count, 4).astype(np.float32)
     pos = q[:, :3] * (q[:, 3:4] / 32768.0)
     idx = np.frombuffer(body, "<u2", count=ibytes // 2, offset=buf + vbytes)
+    table = lod_table(body)
+    if table is not None:
+        per = w[19]
+        level_rows = table[min(lod, len(table) // per - 1) * per:][:per]
+        lo = int(level_rows[0, 3]) * CLUSTER * 3
+        hi = int(level_rows[-1, 3] + level_rows[-1, 4]) * CLUSTER * 3
+        idx = idx[lo:hi]
     tris = idx[: len(idx) // 3 * 3].reshape(-1, 3).astype(np.int32)
     keep = (tris[:, 0] != tris[:, 1]) & (tris[:, 1] != tris[:, 2]) & (tris[:, 0] != tris[:, 2]) & (tris.max(1) < count)
     tris = tris[keep]
@@ -148,10 +212,102 @@ def untextured(lib: Library, holder: int, cache: dict[int, bool]) -> bool:
     return cache[holder]
 
 
+def invisible(lib: Library, mesh: int, holder: int, cache: dict[int, str | None]) -> str | None:
+    """
+    Why a placed mesh is never seen in the game, or None for one that is:
+
+    - "engine helper": one of the engine's built-in shapes, or drawn only with a built-in material;
+    - "volume": drawn only with untextured materials on a volume shader (`VOLUME_SHADERS`).
+    """
+    if mesh < BUILT_IN:
+        return "engine helper"
+    if holder not in cache:
+        cache[holder] = None
+        if lib.kind(holder) == WRAPPER:
+            mats = list(dict.fromkeys(v for _, v in refs(lib.read(holder), lib.ids_of(MATERIAL))))
+            bodies = [lib.read(m) for m in mats if m >= BUILT_IN]
+            if mats and not bodies:
+                cache[holder] = "engine helper"
+            elif bodies and all(
+                not refs(b, lib.ids_of(TEXTURE)) and any(v in VOLUME_SHADERS for _, v in refs(b, lib.ids_of(SHADER)))
+                for b in bodies
+            ):
+                cache[holder] = "volume"
+    return cache[holder]
+
+
+#: Records inside a group that builds its own shape (`sheet`): `..f8 fb, u32 0`, then one of these types.
+_VERTEX = bytes.fromhex("f4c52263")  # u, v: float32
+_LIST = bytes.fromhex("1bce53b2")  # u32 0, u32 count: the drawn triangles, the next `count` triangle records
+_TRIANGLE = bytes.fromhex("055a1aaf")  # three u16 corners
+
+
+def _records(body: bytes, kind: bytes) -> list[int]:
+    out, at = [], body.find(kind)
+    while at >= 0:
+        if at >= 6 and body[at - 6 : at - 4] == b"\xf8\xfb":
+            out.append(at + 4)
+        at = body.find(kind, at + 1)
+    return out
+
+
+def _frame(body: bytes, start: int, stop: int) -> np.ndarray | None:
+    """The first rigid 4x4 matrix (unit rows at right angles, last column 0 0 0 1) in body[start:stop]."""
+    best: tuple[int, np.ndarray] | None = None
+    for s in range(start, start + 4):
+        n = (stop - s) // 4
+        if n < 16:
+            continue
+        a = np.frombuffer(body, "<f4", count=n, offset=s)
+        m = np.lib.stride_tricks.sliding_window_view(a, 16).reshape(-1, 4, 4)
+        with np.errstate(all="ignore"):
+            gram = np.matmul(m[:, :3, :3], m[:, :3, :3].transpose(0, 2, 1))
+            ok = (np.abs(gram - np.eye(3)).max((1, 2)) < 1e-3) & (np.abs(m[:, :3, 3]).max(1) < 1e-6) \
+                & (np.abs(m[:, 3, 3] - 1) < 1e-4) & (np.abs(m[:, 3, :3]).max(1) < 500)
+        at = np.nonzero(ok)[0]
+        if len(at) and (best is None or s + 4 * int(at[0]) < best[0]):
+            best = s + 4 * int(at[0]), m[at[0]].astype(np.float64)
+    return None if best is None else best[1]
+
+
+def sheet(body: bytes) -> tuple[np.ndarray, np.ndarray] | None:
+    """
+    (positions [V, 3], triangles [T, 3]) of a breakable group that names no
+    mesh but holds its shape itself: the faces of the soft walls, soft floors
+    and ceilings, some panes. Each piece is a flat polygon in its own plane
+    (u, v) with the plane's 4x4 frame in the entity; both sides are written.
+    None where nothing of the kind is in the record.
+    """
+    verts, corners = _records(body, _VERTEX), _records(body, _TRIANGLE)
+    out_p, out_t, base, start = [], [], 0, 0
+    for at in _records(body, _LIST):
+        count = struct.unpack_from("<I", body, at + 4)[0]
+        tri_at = [t for t in corners if t > at][:count]
+        own = [v for v in verts if start <= v < at]
+        begin, start = start, (tri_at[-1] if tri_at else at)
+        if not own or not count or len(tri_at) < count:
+            continue
+        frame = _frame(body, begin, own[0])
+        tris = np.array([struct.unpack_from("<3H", body, t) for t in tri_at], dtype=np.int32)
+        n = int(tris.max()) + 1
+        if frame is None or len(own) < n:
+            continue
+        uv = np.array([struct.unpack_from("<2f", body, v) for v in own[:n]], dtype=np.float64)
+        if not np.isfinite(uv).all() or np.abs(uv).max() > 200:
+            continue
+        out_p.append(uv @ frame[:2, :3] + frame[3, :3])
+        out_t.append(tris + base)
+        base += n
+    if not out_p:
+        return None
+    tris = np.concatenate(out_t)
+    return np.concatenate(out_p).astype(np.float32), np.concatenate([tris, tris[:, [0, 2, 1]]])
+
+
 @dataclass
 class Placed:
     entity: int
-    mesh: int
+    mesh: int  # the mesh's id; the group's own for a `sheet` (via == mesh)
     via: int  # the wrapper or group that named the mesh
     group: bool  # through a breakable group
     matrix: np.ndarray = field(repr=False)
@@ -178,6 +334,8 @@ def placements(lib: Library, map_folder: str | Path) -> list[Placed]:
                 if h not in mesh_of:
                     hb = lib.read(h)
                     mesh_of[h] = list(dict.fromkeys(v for _, v in refs(hb, meshes)))
+                    if not mesh_of[h] and lib.kind(h) == GROUP and _VERTEX in hb:
+                        mesh_of[h] = [h]  # the group is its own shape
                 for mid in mesh_of[h]:
                     out.append(Placed(eid, mid, h, lib.kind(h) == GROUP, m))
     # One entity naming the same holder twice places it once.

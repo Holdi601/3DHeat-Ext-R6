@@ -9,7 +9,8 @@ in one program (`heat3d-r6`) with two commands:
   operator and loadout, their drones and gadgets, the kill feed with the weapon
   or gadget of each kill, every shot fired and reload, every use of an ability
   and every gadget thrown, placed, picked up or destroyed, every plant and
-  defuse attempt (interrupted ones too), the reinforcements, the marks left on
+  defuse attempt (interrupted ones too), the reinforcements, barricades and
+  holes made in the level, the marks left on
   the level with who most likely made them, the bomb sites as the match's
   objectives and each round's result.
 - **`heat3d-r6-maps`**: reads **your own installation**, for interoperability
@@ -150,7 +151,9 @@ under the match by itself.
 | kills, deaths, headshots, the weapon or gadget of each kill | kill feed in the event section | with the tick, so at the killer's and victim's positions |
 | defuser plant / disable: start, done, interrupted | the defuser timer's runs of packets (`round._attempts`) | at the planter's or defuser's position; an attempt that stops before the timer runs out is `plant_interrupted` / `defuse_interrupted`, with the time it had left. The player is named by the packet in older seasons; in Y11 files it is not, and the player is the one of the side who stood still through the attempt, on the site (`inferred` = 1) |
 | room callouts ("2F CCTV Room") | the location field of small per-player objects in the event section (`callouts.py`) | `callout` on every body sample and on the events at a player's position; marks get the callout said most near them |
-| reinforcements | the defending team's count of reinforcements left (`round._reinforcements`) | a `reinforce` row when the count drops, at the defender who stood still through the next seconds (`inferred` = 1 / the number of defenders who did); none where nobody did |
+| reinforcements and barricades | the panel's own object in the object stream and the level's slot it was put on (`damage.py`) | a `reinforce` or `barricade` row as it is in place, at the player who stood at it, with the wall, hatch or opening (`detail`) and its place (`placedX/Y/Z`). Exact against the team's own count in 13 of 14 rounds looked at. 2024 recordings hold only the count: there the row stands where it drops, at the defender who stood still (`inferred`) |
+| what broke in the level | the level parts' updates in the object stream (`damage.py`) | the match's `level` member: every hole with its place, size and time, the part of the level it is in (by the level's own id), who made it. Measured on eight rounds: the hits lie on their part (half within 1 cm), and nobody walks through a soft wall or floor that was not hit before |
+| gadgets going off | a gadget's object leaves the game in that moment | an `effect_start` row where it lay: smoke, gas, fire, stun, emp, frag, breach |
 | round clock (preparation, action) | clock packets | gives every tick its time; pauses squeeze out |
 | winner, how, match result | header scores and the events | `won`, `roundEndReason`, `matchWon` on every row |
 | site | site packets | on every row of the round |
@@ -251,8 +254,22 @@ which the file does not place (`impacts.py`).
 
 Attempt rows (`plant_start`, `plant`, `plant_interrupted`, `defuse_start`,
 `defuse`, `defuse_interrupted`): `detail` holds the timer as it started and
-as it stopped (`{"of": 7.0, "left": 2.05}`). Reinforcement rows (`reinforce`):
-`detail` holds the team's reinforcements left.
+as it stopped (`{"of": 7.0, "left": 2.05}`). Reinforcement rows (`reinforce`)
+and barricade rows (`barricade`): `detail` holds what it is (`what`: wall,
+hatch, barricade), the level's slot (`slot`), since when it was being put up
+(`from`, match seconds) and the team's reinforcements left (`left`);
+`placedX/Y/Z` is where it stands. Effect rows (`effect_start`): `detail` holds
+the `effect` and, where the game names one, its `radius` in metres. When a
+smoke, gas or fire ends is not in the recording, so there is no `effect_end`.
+
+The container's `level` member (`<match>.level.json`, format
+`heat3d-level-changes`): per round a list of `changes` in time order. `fit`:
+something put on a slot (`id`, `what`, `slot`, `from`, `t` in place, `p` and
+`q` its place and turn, `size` its panel in its own frame, `player`, and for
+a barricade `down` once it was open). `hole`: an opening (`t`, `p`, a radius
+`r` or a `box` of half extents along `axes`, the level `part` or the `fit` it
+is in, `player`, `with` the gadget). Only what opens is listed: a stun
+grenade opens nothing, a reinforced panel only a hard breacher's charge.
 
 Use rows (`shot`, `reload`, `ability_use`, `gadget_deploy`,
 `gadget_destroyed`, `gadget_pickup`; `items.py`): `item` (the weapon, gadget,
@@ -268,7 +285,7 @@ named after it on its own rows (`gadgetType`, `inferred` 0.9); a drone's
 
 Events: `position`, `drone`, `gadget`, `kill`, `death`, `plant_start`,
 `plant`, `plant_interrupted`, `defuse_start`, `defuse`, `defuse_interrupted`,
-`reinforce`, `round_end`, `impact`, `shot`, `reload`, `ability_use`,
+`reinforce`, `barricade`, `effect_start`, `round_end`, `impact`, `shot`, `reload`, `ability_use`,
 `gadget_deploy`, `gadget_destroyed`, `gadget_pickup`.
 
 ## Shots, abilities and gadgets
@@ -351,10 +368,10 @@ shipped.
 ## Not read (yet)
 
 Attachments (the weapon's record holds small numbers, not named ids), health
-and damage, the size of a hole's opening, walls and floors opened, which wall
-or hatch a reinforcement went on and whether it was breached later,
-barricades on doors and windows (a section of level objects with health
-values and positions holds them, not decoded yet), stance (standing,
+and damage, the fall of a barricade (every hit on it is read; it counts as
+down from the last hit before somebody first went through it), holes and the
+places of reinforcements in 2024 recordings (their packets carry no ids of
+the level's parts), stance (standing,
 crouching, prone) and leaning (not found yet: the body's updates, the
 per-body state values of another section and the event section's
 per-player toggles were checked against the players' speeds, none

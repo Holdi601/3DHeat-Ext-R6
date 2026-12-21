@@ -22,7 +22,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from . import __version__, callouts, catalog, game, impacts, items, mapside, sites, units
+from . import __version__, callouts, catalog, damage, game, impacts, items, mapside, sites, units
 from .round import Round
 
 #: Columns from the catalogue on every row of a player (what they play and carry in the round).
@@ -82,13 +82,15 @@ NOT_READ = [
     "a shot's direction and what it hit: the shots are counted from the ammunition (`shot` rows), not traced",
     "stance (standing, crouching, prone) and leaning: not found in the body's updates",
     "who made a mark on the level: worked out from who faced it as it appeared (`byPlayer`, `inferred` the "
-    "confidence); the weapon only where that player's kill in the same moment names it; the size of the opening",
+    "confidence); the weapon only where that player's kill in the same moment names it",
     "who planted or disabled the defuser in Y11 files: the player who stood still through it (`inferred` = 1)",
-    "reinforcements: when each was made is read (the team's count of reinforcements left, `reinforce` rows), who "
-    "made it is inferred (the defender who stood still through the next seconds; `inferred` = 1 / the number who "
-    "did); which wall or hatch, and whether it was later breached, is not read",
-    "barricades on doors and windows, walls and floors opened, hatches: a section with level objects, health "
-    "values and positions holds them but is not decoded",
+    "reinforcements, barricades and holes in 2024 recordings: their packets carry no ids of the level's parts; there "
+    "only when a reinforcement was made is read (the team's count left), who made it is inferred (`inferred` = 1 / "
+    "the number of defenders who stood still)",
+    "a barricade falling: every hit on it is read, its fall is not; it counts as down from the last hit before "
+    "somebody first went through it",
+    "when a smoke, gas or fire ends: a gadget's object leaves the game as it goes off (`effect_start`) and nothing "
+    "in the recording stands for the cloud, so there is no `effect_end`",
     "camera use and doors: kept only as other objects' positions (entities: id, tick, checked position; what each "
     "object is, is not read)",
     "a drone taken over by Mozzie's pest: the drone keeps its first owner (`unitOwner`); why a unit left the game "
@@ -208,6 +210,26 @@ def match_uses(r: Round) -> tuple[dict[int, items.Use], dict[int, int], list[ite
             if u.charge is not None:
                 by_charge[u.charge] = best[1]
     return used_by, use_track, uses
+
+
+def going_off(r: Round, used_by: dict[int, items.Use]) -> list[damage.Effect]:
+    return damage.effects(r.hits, [(o, label(u.item)[0], u.tick, r.life[o].removed if o in r.life else None)
+                                   for o, u in used_by.items()], r.tracks)
+
+
+def level_changes(r: Round, number: int, offset: float) -> dict:
+    """A round of the `level` member: the holes made and what was put on walls, hatches and openings, with who did it."""
+    try:
+        used_by = match_uses(r)[0]
+    except Exception:  # noqa: BLE001  (said once already, by `_rows`)
+        used_by = {}
+    bodies = {o: p.name for p in r.players for o in p.objects}
+
+    def owner(obj: int) -> tuple[str, str]:
+        return bodies.get(obj, ""), label(used_by[obj].item)[0] if obj in used_by else ""
+
+    return {"round": number, "changes": damage.changes(r.hits, r.fitted, lambda t: round(offset + (r.seconds(t) or 0.0), 3),
+                                                       owner)}
 
 
 def match_name(rounds: list[Round]) -> str:
@@ -432,8 +454,13 @@ def _rows(r: Round, number: int, offset: float, match: str,
                                                                      else {})})
                 elif e.kind == "reinforce":  # the team's reinforcements left after this one
                     detail = json.dumps({"left": int(e.text)}) if (e.text or "").isdigit() else ""
+                f = e.fitted
+                if f is not None:  # which wall, hatch or opening, and since when it was being put up
+                    detail = json.dumps({"what": f.kind, "slot": str(f.entity), "from": round(offset + (r.seconds(f.start) or 0.0), 2),
+                                         **({"left": int(e.text)} if (e.text or "").isdigit() else {})})
                 add(e.tick, s[1], s[2], s[3], raw_yaw(s), by_name[e.player], e.kind, "operator", body[e.player][0],
                     detail=detail, callout=callout_of(e.player, e.tick),
+                    placed=(f.x, f.y, f.z) if f is not None else None,
                     inferred=e.confidence if e.confidence is not None else
                     (1.0 if e.inferred else 0.0) if e.of is not None else float("nan"))
 
@@ -455,6 +482,13 @@ def _rows(r: Round, number: int, offset: float, match: str,
         add(u.tick, s[1], s[2], s[3], raw_yaw(s), by_name[u.player], u.kind, "operator", body[u.player][0],
             callout=callout_of(u.player, u.tick), use=u, placed=rest,
             detail=json.dumps({"object": track_name[obj]}) if obj in track_name else "")
+
+    # Gadgets going off (`damage.effects`): the object leaves the game as it does, at the place it lay.
+    for fx in going_off(r, used_by):
+        pl, u = r.owner(fx.object), used_by[fx.object]
+        add(fx.tick, fx.x, fx.y, fx.z, float("nan"), pl, "effect_start", "gadget", fx.object, use=u,
+            track=track_name.get(fx.object, ""), gadget=label(u.item)[0], callout=callout_near(fx.x, fx.y, fx.z),
+            detail=json.dumps({"effect": fx.kind, **({"radius": fx.radius} if fx.radius else {})}))
 
     end_tick = max((b.tick for b in r.rec.blocks), default=0)
     # The round ends at its last kill, defuse or plant's detonation, else when the clock runs out.
@@ -596,6 +630,7 @@ def write(rounds: list[Round], folder: str | Path) -> Path:
     alle: dict[str, list] = {}
     offset = 0.0
     docs = []
+    level: list[dict] = []
     rooms: dict[str, list] = {}
     played: list[tuple[str, int, float, float]] = []
     # The match's result by team name: the final score (the last round's header), 1 won, 0 lost, 0.5 drawn.
@@ -616,6 +651,7 @@ def write(rounds: list[Round], folder: str | Path) -> Path:
         for k, v in ent.items():
             alle.setdefault(k, []).extend(v)
         docs.append(_round_doc(r, number, offset))
+        level.append(level_changes(r, number, offset))
         end_tick = max((b.tick for b in r.rec.blocks), default=0)
         if r.site:
             played.append((r.site, number, offset, offset + (r.seconds(end_tick) or 0.0)))
@@ -672,5 +708,10 @@ def write(rounds: list[Round], folder: str | Path) -> Path:
         "not_read": NOT_READ,
         "selfCheck": {"mapSide": side_check(tab)},
     }
+    if any(x["changes"] for x in level):
+        (folder / f"{name}.level.json").write_text(json.dumps({
+            "format": "heat3d-level-changes", "version": 1, "match": name, "map": first.map, "world_id": h.get("worldid"),
+            "units": "metres; Z up; t: match seconds, as the table's time", "rounds": level,
+        }, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (folder / f"{name}.match.json").write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
     return data

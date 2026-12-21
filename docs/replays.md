@@ -53,7 +53,8 @@ panel, Tactics board). A map the table holds no site of is listed and skipped.
 
 Every player's position and facing (30-40 times a second), operator and
 loadout, drones and gadgets, the kill feed with weapons and headshots, every
-plant and defuse attempt, reinforcements, the bomb sites, the room each
+plant and defuse attempt, which walls, hatches and openings were reinforced or
+barricaded, every hole made in the level, the bomb sites, the room each
 player is in, the marks bullets leave on walls (with the level object they sit
 on), and each round's result. The full list of columns is in the
 [README](https://github.com/Holdi601/3DHeat-Ext-R6#columns).
@@ -71,6 +72,8 @@ position and with the item's name (`item`) and class (`itemClass`):
 | `gadget_deploy` | a gadget is thrown or placed, or a drone goes out |
 | `gadget_destroyed` | a placed or thrown gadget is used up, set off or destroyed |
 | `gadget_pickup` | a placed gadget is picked up again |
+| `reinforce`, `barricade` | a wall, hatch or opening is closed; `detail` says which and since when |
+| `effect_start` | a gadget goes off where it lay: smoke, gas, fire, stun, emp, frag or breach |
 
 Where the thrown or placed object can be followed, `placedX`, `placedY`,
 `placedZ` give where it came to rest, and the gadget's own track is named

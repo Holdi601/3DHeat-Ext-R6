@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "heat3d-ext-r6"
-version = "0.13.0"
+version = "0.14.0"
 description = "Rainbow Six Siege Match Replays (.rec) and the maps of your own install for the 3DHeat viewer"
 readme = "README.md"
 license = { text = "MIT" }
@@ -23,7 +23,7 @@ heat3d-r6-maps = "heat3d_ext_r6.maps.cli:main"
 packages = ["heat3d_ext_r6", "heat3d_ext_r6.app", "heat3d_ext_r6.maps"]
 
 [tool.setuptools.package-data]
-heat3d_ext_r6 = ["catalog.json", "sites.json"]
+heat3d_ext_r6 = ["catalog.json", "damage_kinds.json", "sites.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

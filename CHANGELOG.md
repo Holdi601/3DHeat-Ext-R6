@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.14.0
+
+- The levels are true to the maps. Phantom walls and floors are gone at the source: a mesh's coarser levels of
+  detail were drawn over the finest one (flat sheets across doorways, boxes round furniture), and the engine's own
+  helper shapes and invisible volumes (one sheet a storey, across stairwells) were built as geometry. Measured on
+  Bank with 200,000 steps of players: a surface through the body 37.8 % -> 1.9 %, steps through a wall
+  1.53 % -> 0.74 %. The level's `.json` counts what was left out, by class (`removed`).
+- New in the levels: the faces of soft walls, soft floors and ceilings and some panes (`sheet`), which hold their
+  shape themselves; walls that had only studs are walls now. Detailed props use the game's own lighter shape.
+- What happens to the level is read from the replay (`damage.py`), by the level's own ids: which wall or hatch was
+  reinforced, which opening barricaded, from when to when and by whom (exact against the team's own count in 13
+  of 14 rounds; before, who was guessed and where was not known), and every hole with its place, size and maker.
+  In the container as `level` (`<match>.level.json`); `reinforce` rows have the place and the slot, `barricade`
+  rows are new. 2024 recordings do not hold it.
+- `effect_start` rows: a smoke, gas canister, fire, stun, EMP, frag or breach going off, where it lay. No
+  `effect_end`: the recording does not say when a cloud ends.
+
 ## 0.13.0
 
 - `heat3d-r6-maps models`: the operators' looks as a 3DHeat model pack (`model-pack.json`, one glb per operator

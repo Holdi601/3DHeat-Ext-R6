@@ -54,28 +54,28 @@ def _world(tmp_path):
     floor = [(-5, -5, 0), (5, -5, 0), (5, 5, 0), (-5, 5, 0)]
     wall = [(0, 0, 0), (0, 2, 0), (0, 2, 3), (0, 0, 3)]
     _write(root / "datapc64_merged_bnk_mesh", "datapc64_merged_bnk_mesh.forge", [
-        (0x101, level.MESH, _mesh(0x101, floor, [(0, 1, 2), (0, 2, 3)], scale=8)),
-        (0x102, level.MESH, _mesh(0x102, wall, [(0, 1, 2), (0, 2, 3)], scale=8)),
+        (0x500101, level.MESH, _mesh(0x500101, floor, [(0, 1, 2), (0, 2, 3)], scale=8)),
+        (0x500102, level.MESH, _mesh(0x500102, wall, [(0, 1, 2), (0, 2, 3)], scale=8)),
         # A 30 m ground plate: its material names no texture.
-        (0x103, level.MESH, _mesh(0x103, [(-15, -15, 0), (15, -15, 0), (15, 15, 0)], [(0, 1, 2)], scale=16)),
+        (0x500103, level.MESH, _mesh(0x500103, [(-15, -15, 0), (15, -15, 0), (15, 15, 0)], [(0, 1, 2)], scale=16)),
     ])
     move = np.eye(4)
     move[3, :3] = (-60.0, 90.0, 0.4)
     wall_at = np.eye(4)
     wall_at[3, :3] = (-58.0, 88.0, 0.4)
-    wrapper = _resource(level.WRAPPER, 0x201, b"\x00" * 9 + struct.pack("<Q", 0x101))
-    group = _resource(level.GROUP, 0x202, b"\x00" * 5 + struct.pack("<Q", 0x102))
-    volume = _resource(level.WRAPPER, 0x203, struct.pack("<QIQ", 0x103, 1, 0x401))
-    material = _resource(level.MATERIAL, 0x401, b"\x00" * 12)
+    wrapper = _resource(level.WRAPPER, 0x500201, b"\x00" * 9 + struct.pack("<Q", 0x500101))
+    group = _resource(level.GROUP, 0x500202, b"\x00" * 5 + struct.pack("<Q", 0x500102))
+    volume = _resource(level.WRAPPER, 0x500203, struct.pack("<QIQ", 0x500103, 1, 0x500401))
+    material = _resource(level.MATERIAL, 0x500401, b"\x00" * 12)
     _write(root / "datapc64_pvp04_clubhouse_mod", "datapc64_pvp04_clubhouse_mod.forge", [
         (WORLD_ID, level.WORLD, _resource(level.WORLD, WORLD_ID, b"\x00" * 16)),
-        (0x201, level.WRAPPER, wrapper),
-        (0x202, level.GROUP, group),
-        (0x301, level.ENTITY, _entity(0x301, move, 0x201)),
-        (0x302, level.ENTITY, _entity(0x302, wall_at, 0x202, 0x202)),
-        (0x203, level.WRAPPER, volume),
-        (0x401, level.MATERIAL, material),
-        (0x303, level.ENTITY, _entity(0x303, move, 0x203)),
+        (0x500201, level.WRAPPER, wrapper),
+        (0x500202, level.GROUP, group),
+        (0x500301, level.ENTITY, _entity(0x500301, move, 0x500201)),
+        (0x500302, level.ENTITY, _entity(0x500302, wall_at, 0x500202, 0x500202)),
+        (0x500203, level.WRAPPER, volume),
+        (0x500401, level.MATERIAL, material),
+        (0x500303, level.ENTITY, _entity(0x500303, move, 0x500203)),
     ])
     return root
 
@@ -91,8 +91,8 @@ def test_placements_and_level(tmp_path):
     root = _world(tmp_path)
     lib = level.Library(root)
     placed = level.placements(lib, root / "datapc64_pvp04_clubhouse_mod")
-    assert {(p.entity, p.mesh, p.group) for p in placed} == {(0x301, 0x101, False), (0x302, 0x102, True),
-                                                             (0x303, 0x103, False)}
+    assert {(p.entity, p.mesh, p.group) for p in placed} == {(0x500301, 0x500101, False), (0x500302, 0x500102, True),
+                                                             (0x500303, 0x500103, False)}
     out = tmp_path / "levels"
     info = mapexport.build(lib, root / "datapc64_pvp04_clubhouse_mod", "Clubhouse", out, "pvp04_clubhouse")
     assert info["world_id"] == WORLD_ID and info["breakable_parts"] == 1 and info["plates"] == 1
@@ -100,7 +100,7 @@ def test_placements_and_level(tmp_path):
     doc, blob = glb.read(out / "r6_Clubhouse.glb")
     names = sorted(n["name"] for n in doc["nodes"])
     assert names == [f"ground:r6 Clubhouse @{WORLD_ID}", f"ground:r6 Clubhouse @{WORLD_ID} plate",
-                     f"structure:r6 Clubhouse @{WORLD_ID} breakable {0x302}"]
+                     f"structure:r6 Clubhouse @{WORLD_ID} breakable {0x500302}"]
     # The floor lands where the entity put it, in the viewer's frame (x, z, y).
     node = next(n for n in doc["nodes"] if n["name"] == f"ground:r6 Clubhouse @{WORLD_ID}")
     m = np.array(node["matrix"]).reshape(4, 4).T
@@ -108,11 +108,84 @@ def test_placements_and_level(tmp_path):
     world = (np.c_[local, np.ones(len(local))] @ m.T)[:, :3]
     assert np.allclose(world.min(0), (-65, 0.4, 85), atol=1e-3) and np.allclose(world.max(0), (-55, 0.4, 95), atol=1e-3)
     wall = next(n for n in doc["nodes"] if "breakable" in n["name"])
-    assert wall["extras"]["r6"] == {"entity": str(0x302), "group": "202", "mesh": "102"}
+    assert wall["extras"]["r6"] == {"entity": str(0x500302), "group": "500202", "mesh": "500102"}
     saved = json.loads((out / "r6_Clubhouse.json").read_text())
     assert saved["breakables"][0]["min"] == [-58.0, 88.0, 0.4] and saved["breakables"][0]["max"] == [-58.0, 90.0, 3.4]
     assert saved["breakables"][0]["shape"] == "wall"  # 2 m across, no thickness, 3 m high
     assert mapexport.shape_of([2.0, 0.2, 3.0]) == "wall" and mapexport.shape_of([1.2, 1.0, 0.1]) == "floor"
+
+
+def _clustered(rid: int, points, lods: list[list[tuple[int, int, int]]], scale: int = 8) -> bytes:
+    """A mesh in clusters of 64 triangles, every level of detail in one index buffer, with the table of them behind it."""
+    q = np.round(np.array(points) * 32768 / scale).astype(np.int16)
+    verts = np.c_[q, np.full(len(q), scale, np.int16)].astype("<i2").tobytes()
+    index, table, at = b"", b"", 0
+    for tris in lods:
+        clusters = -(-len(tris) // level.CLUSTER)
+        index += np.array(list(tris) + [tris[-1]] * (clusters * level.CLUSTER - len(tris)), dtype="<u2").tobytes()
+        table += struct.pack("<9I", 0, 0, len(points), at, clusters, 0, 0, 0, 0)
+        at += clusters
+    words = [level.MESH, 0, 0, 0xFC9E1595, 0, 0x14, 1, 8, len(verts), len(index)] + [0] * 14
+    words[6], words[17], words[19] = 1, len(lods), 1
+    return _resource(level.MESH, rid, struct.pack("<24I", *words) + verts + index + table)
+
+
+def test_only_the_finest_level_of_detail_is_drawn():
+    # A chair of four faces whose coarse shape is one big flat sheet over it.
+    points = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1)]
+    fine, coarse = [(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)], [(0, 1, 2)]
+    body = _clustered(0x500111, points, [fine, coarse])
+    assert level.levels(body) == 2
+    assert level.decode_mesh(body)[1].tolist() == [list(t) for t in fine]
+    assert level.decode_mesh(body, 1)[1].tolist() == [[0, 1, 2]]
+    assert level.levels(_mesh(1, points, fine)) == 1
+
+
+def test_what_the_game_never_shows_is_left_out(tmp_path):
+    root = _world(tmp_path)
+    folder = root / "datapc64_pvp04_clubhouse_mod"
+    index = json.loads((folder / "index.json").read_text())
+    extra = [
+        # A storey-wide sheet on the volume shader, and a helper shape drawn with a built-in material.
+        (0x500501, level.SHADER, _resource(level.SHADER, next(iter(level.VOLUME_SHADERS)), b"")),
+        (0x500402, level.MATERIAL, _resource(level.MATERIAL, 0x500402, b"\x00" * 5 +
+                                             struct.pack("<Q", next(iter(level.VOLUME_SHADERS))))),
+        (0x500204, level.WRAPPER, _resource(level.WRAPPER, 0x500204, struct.pack("<QIQ", 0x500103, 1, 0x500402))),
+        (0x500304, level.ENTITY, _entity(0x500304, np.eye(4), 0x500204)),
+        (0xBDF, level.MATERIAL, _resource(level.MATERIAL, 0xBDF, b"")),
+        (0x500205, level.WRAPPER, _resource(level.WRAPPER, 0x500205, struct.pack("<QIQ", 0x500101, 1, 0xBDF))),
+        (0x500305, level.ENTITY, _entity(0x500305, np.eye(4), 0x500205)),
+    ]
+    for i, (rid, kind, body) in enumerate(extra):
+        real = next(iter(level.VOLUME_SHADERS)) if kind == level.SHADER else rid
+        f = f"extra{i}.bin"
+        (folder / f).write_bytes(body)
+        index["entries"].append({"entry": f"e{i}", "resources": [{"id": f"{real:x}", "kind": f"{kind:08x}",
+                                                                  "size": len(body), "file": f}]})
+    (folder / "index.json").write_text(json.dumps(index))
+    info = mapexport.build(level.Library(root), folder, "Clubhouse", tmp_path / "levels", "pvp04_clubhouse")
+    assert info["removed"] == {"volume": 1, "engine helper": 1}
+    assert info["ground_triangles"] == 3 and info["structure_triangles"] == 2  # as without them
+
+
+def test_a_soft_walls_face_is_its_groups_own_shape():
+    def rec(kind: bytes, payload: bytes) -> bytes:
+        return b"\x07\x00\xf8\xfb" + bytes(4) + kind + payload
+
+    # The wall's own plane: u along y, v up, 0.1 m off the entity.
+    frame = np.eye(4)
+    frame[:3, :3] = [[0, 1, 0], [0, 0, 1], [1, 0, 0]]
+    frame[3, :3] = (0.1, 0, 0)
+    body = b"\x00" * 40 + frame.astype("<f4").tobytes()
+    for uv in ((0, 0), (2, 0), (2, 3), (0, 3)):
+        body += rec(level._VERTEX, struct.pack("<2f", *uv))
+    body += rec(level._LIST, struct.pack("<2I", 0, 2))
+    for t in ((0, 1, 2), (0, 2, 3)):
+        body += rec(level._TRIANGLE, struct.pack("<3H", *t))
+    pos, tris = level.sheet(body)
+    assert np.allclose(pos, [(0.1, 0, 0), (0.1, 2, 0), (0.1, 2, 3), (0.1, 0, 3)])
+    assert len(tris) == 4  # both sides
+    assert level.sheet(b"\x00" * 300) is None
 
 
 def test_map_names():
