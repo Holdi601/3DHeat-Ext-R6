@@ -266,7 +266,8 @@ The container's `level` member (`<match>.level.json`, format
 `heat3d-level-changes`): per round a list of `changes` in time order. `fit`:
 something put on a slot (`id`, `what`, `slot`, `from`, `t` in place, `p` and
 `q` its place and turn, `size` its panel in its own frame, `player`, and for
-a barricade `down` once it was open). `hole`: an opening (`t`, `p`, a radius
+a barricade `down` once it fell; one the round began with has `standing` and no
+slot or player). `hole`: an opening (`t`, `p`, a radius
 `r` or a `box` of half extents along `axes`, the level `part` or the `fit` it
 is in, `player`, `with` the gadget). Only what opens is listed: a stun
 grenade opens nothing, a reinforced panel only a hard breacher's charge.
@@ -369,7 +370,8 @@ shipped.
 
 Attachments (the weapon's record holds small numbers, not named ids), health
 and damage, the fall of a barricade (every hit on it is read; it counts as
-down from the last hit before somebody first went through it), holes and the
+down once it had taken what fells one, 3 blows or 20 bullets, or before
+somebody first went through it), holes and the
 places of reinforcements in 2024 recordings (their packets carry no ids of
 the level's parts), stance (standing,
 crouching, prone) and leaning (not found yet: the body's updates, the

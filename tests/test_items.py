@@ -5,7 +5,7 @@ from __future__ import annotations
 import struct
 from types import SimpleNamespace
 
-from heat3d_ext_r6 import items, output
+from heat3d_ext_r6 import catalog, damage, items, output
 from heat3d_ext_r6.round import Player
 
 REC, INV = 0xF0160001, 0xF0160002
@@ -129,8 +129,39 @@ def test_a_use_names_the_gadget_object_it_put_out():
     deploy = items.Use("gadget_deploy", 30, "alpha", GRENADE, 1, None, CHARGE1, True)
     gone = items.Use("gadget_destroyed", 40, "alpha", GRENADE, 1, None, CHARGE1)
     shot = items.Use("shot", 31, "alpha", RIFLE, 1, 10)
-    r = SimpleNamespace(uses=[deploy, gone, shot], players=[pl], tracks={2: track, 3: far, 1: []})
+    r = SimpleNamespace(uses=[deploy, gone, shot], players=[pl], tracks={2: track, 3: far, 1: []}, hits=[])
     used_by, use_track, uses = output.match_uses(r)
     assert used_by == {2: deploy}
     assert use_track[id(deploy)] == 2 and use_track[id(gone)] == 2 and id(shot) not in use_track
     assert [u.kind for u in uses] == ["gadget_deploy", "shot", "gadget_destroyed"]
+
+
+def test_a_gadget_is_named_by_the_damage_it_did():
+    """A breacher and a stun grenade out at the same moment: the hole says which object was the breacher."""
+    stun, breacher = 133651070288, 395943091097
+    near, late = ([(t, 1.0, 2.0, 0.0, 0.0, 0x80, 60) for t in range(a, a + 9)] for a in (30, 45))
+    pl = Player("alpha", 0, objects={1: "operator", 2: "gadget", 3: "gadget", 4: "drone"})
+    pl.items = []
+    threw = items.Use("gadget_deploy", 31, "alpha", stun, 1, None, None, True)
+    put = items.Use("gadget_deploy", 44, "alpha", breacher, 1, None, None, True)
+    hole = damage.Hit(60, 9, (0.0, 0.0, 0.0), 2, 0x5C9F2F26CD, box=(0.75, 0.3, 1.0))
+    r = SimpleNamespace(uses=[threw, put], players=[pl], tracks={2: near, 3: late}, hits=[hole])
+    assert output.told_by_damage(r) == {2: "BU-GI Auto Breacher"}
+    used_by = output.match_uses(r)[0]
+    assert (used_by[2], used_by[3]) == (put, threw)
+    # A blast in a player's own name says nothing of his shots, but the hole of the blast is named.
+    r.hits = [damage.Hit(60, 9, (0.0, 0.0, 0.0), 1, 0xA75AC52FE, r=0.7), damage.Hit(70, 9, (0.0, 0.0, 0.0), 1, 0x7F1A5C23A, r=0.03)]
+    assert output.told_by_damage(r) == {}
+    assert [c.get("with") for c in damage.changes(r.hits, [], float, lambda _o: ("alpha", ""))] == ["Impact Grenade", None]
+    r.hits = [damage.Hit(60, 9, (0.0, 0.0, 0.0), 0xFFFFFFFF, 0xA75AC52FE, r=0.7)]
+    assert output.told_by_damage(r) == {}
+    # What a drone opens a wall with is its owner's charge; a vent it breaks is the drone's.
+    r.hits = [damage.Hit(60, 9, (0.0, 0.0, 0.0), 4, 0x3922EBA95E)]
+    assert output.told_by_damage(r) == {}
+    r.hits = [damage.Hit(60, 9, (0.0, 0.0, 0.0), 4, 0x7F1A5C256)]
+    assert output.told_by_damage(r) == {4: "Drone"}
+
+
+def test_every_kind_named_after_a_gadget_names_one_of_the_catalogue():
+    known = {output.label(int(i))[0] for i in catalog.data()["items"]}
+    assert {d["of"] for d in damage.kinds().values() if "of" in d} <= known

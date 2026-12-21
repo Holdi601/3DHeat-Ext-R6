@@ -58,9 +58,9 @@ def _onto(slot: int) -> bytes:
     return rec.UPDATE + bytes([0x40, 4]) + struct.pack("<Q", slot)
 
 
-def _read(tmp_path, ticks):
+def _read(tmp_path, ticks, before=b""):
     f = tmp_path / "Match-R01.rec"
-    f.write_bytes(_header() + zstandard.ZstdCompressor().compress(_body(ticks)))
+    f.write_bytes(_header() + zstandard.ZstdCompressor().compress(before + _body(ticks)))
     return damage.read(rec.read(f))
 
 
@@ -145,6 +145,40 @@ def test_who_put_it_up_and_when_a_barricade_was_down():
     f.cleared = None
     damage.cleared([f], [], [beside])
     assert f.cleared is None
+
+
+def _window(tmp_path, more=None):
+    """A window's barricade the round began with: created before the first tick, its whole state in it."""
+    state = rec.UPDATE + bytes([0xE0, 0x1F]) + struct.pack("<3f", 4.0, 2.0, 3.0) + bytes(4) + struct.pack("<4f", *UPRIGHT) + bytes(12)
+    ticks = {1: [_packet(0xF0010009, _at((9.0, 9.0, 9.0)))], 5: [_packet(BOARD, state)]}
+    ticks.update(more or {})
+    before = _packet(0xF0010008, _create(0x1234)) + _packet(BOARD, _create(0x5E8C09106C))
+    return _read(tmp_path, ticks, before)
+
+
+def test_a_barricade_the_round_began_with_stands_and_is_nobodys(tmp_path):
+    board = rec.UPDATE + bytes([0x20, 1, 0, 0, 0])
+    hits, (f,) = _window(tmp_path, {500: [_packet(BOARD, board + _record([(0.1, -1.0, 0.0)], RIFLE))]})
+    assert (f.kind, f.standing, f.tick, f.x, f.y, f.z) == ("barricade", True, 5, 4.0, 2.0, 3.0)
+    assert f.size == damage.TYPES[0x5E8C09106C][1]
+    damage.who([f], {"near": [(t, 4.0, 2.0, 2.0) for t in range(10)]})
+    assert f.player is None
+    fit, hole = damage.changes(hits, [f], float, lambda _o: ("", ""))
+    assert fit["standing"] and "slot" not in fit and "player" not in fit
+    assert (hole["fit"], hole["p"]) == (0, [4.1, 1.0, 3.0])
+
+
+def test_a_barricade_falls_when_it_has_taken_enough():
+    f = damage.Fitted(5, 5, 0, BOARD, "barricade", 0.0, 0.0, 2.12, size=damage.TYPES[0x5E8C09106C][1], standing=True)
+    blow = next(k for k, v in damage.kinds().items() if v["force"] == 10000)
+    shots = [damage.Hit(100 + i, 0, (0, 0, 1), BODY, RIFLE, 0.03, fitted=BOARD) for i in range(30)]
+    blows = [damage.Hit(200 + i, 0, (0, 0, 1), BODY, blow, fitted=BOARD) for i in range(4)]
+    assert damage.worn(shots) == 119 and damage.worn(blows) == 202 and damage.worn(shots[:19]) is None
+    assert damage.worn(shots[:10] + blows) == 201
+    damage.cleared([f], shots[:19], [])
+    assert f.cleared is None
+    damage.cleared([f], shots, [])
+    assert f.cleared == 119
 
 
 def test_a_gadget_goes_off_where_it_lay_as_its_object_leaves():

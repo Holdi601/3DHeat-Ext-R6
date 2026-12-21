@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.0
+
+- The barricades a round begins with are read: on every window and door to the outside, 14 to 20 a round, with the
+  hits on them. They were created before the first tick, where nothing was looked for, so buildings stood open
+  and all shots at them were lost. In the `level` member they are `fit`s with `standing`, no slot and no player.
+- A barricade is `down` once it has taken what fells one: the 3rd blow, the 20th bullet. Measured on 1,732 barricades
+  of 11 matches: 313 of the 314 that somebody later went through had fallen by this count when the first did.
+  Before, one that nobody went through stood to the end of the round.
+- A hole names the gadget that made it by its kind of damage: Ram's breachers were called stun or smoke grenades
+  about 1 time in 9, Flores' charges `Drone`.
+
 ## 0.14.3
 
 - Smaller levels: a shape's corners are in the file once, however many ways it is turned, without those only its

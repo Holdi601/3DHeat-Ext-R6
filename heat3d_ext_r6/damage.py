@@ -18,6 +18,10 @@ is guessed from positions.
         component 3, 47 bytes     a placed object's place (x, y, z at 6, quaternion at 22)
         component 4 or 6          on a player's reinforcement or barricade: the level's slot it was put on (u64, last)
 
+The barricades a round begins with (the building's windows and doors to the
+outside) are the same objects, created in the snapshot before the first tick;
+they name no slot.
+
     damage record: a byte (0xfe: none, and nothing follows), then
         hit point (3 floats, in the part's own frame), 1.0, direction (3 floats) at 16, source object at 32 (the
         shooter's body, or the gadget that did it), damage kind (u64) at 48, the hole's own axes (3 rows of 3 floats)
@@ -71,6 +75,11 @@ REACH = 1.8
 OPENS = 100
 #: What gets through a reinforced wall or hatch: the hard breachers' charges. A breach charge (1,000,000) does not.
 HARD = 2_000_000
+#: The share of a barricade a hit of a force takes, and the force that takes it whole. It falls when they add up to 1:
+#: after the 3rd blow, the 20th bullet. Measured on 1,732 barricades of 11 matches: of the 314 that somebody later went
+#: through, 313 had fallen by this count when the first did.
+WEAR = {150: 1 / 20, 175: 1 / 20, 1850: 1 / 18, 4800: 1 / 7, 9998: 1 / 3, 10000: 1 / 3}
+FELLS = 40_000
 
 Vec = tuple[float, float, float]
 
@@ -106,6 +115,7 @@ class Fitted:
     size: tuple[float, float, float, float] | None = None  # x and y from, x and y to, in its own frame
     player: str | None = None
     cleared: int | None = None  # somebody went through it: the tick of the last hit before that
+    standing: bool = False  # the round began with it: nobody put it up
 
 
 @lru_cache(maxsize=1)
@@ -197,6 +207,20 @@ def _strike(tick: int, entity: int, place: tuple, found: list[tuple], fitted: in
     return out
 
 
+def _begun_with(rec: Rec) -> dict[int, int]:
+    """The barricades created before the first tick: object -> type."""
+    out: dict[int, int] = {}
+    b, at = rec.body, 12
+    while (at := b.find(CREATE, at, rec.snapshot_end)) >= 0:
+        obj, aux, size = struct.unpack_from("<III", b, at - 12)
+        mark = b.find(TYPE_MARK, at, min(at + size, rec.snapshot_end) - 11) if not aux and 16 <= size <= 4096 else -1
+        type_id = struct.unpack_from("<Q", b, mark + 4)[0] if mark >= 0 else 0
+        if TYPES.get(type_id, ("",))[0] == "barricade":
+            out[obj] = type_id
+        at += 4
+    return out
+
+
 def read(rec: Rec) -> tuple[list[Hit], list[Fitted]]:
     """(hits on the level and on what was put on its slots, what was put there) of a round, in time order."""
     if rec.packet_head != 12:
@@ -208,6 +232,7 @@ def read(rec: Rec) -> tuple[list[Hit], list[Fitted]]:
     fitted: dict[int, Fitted] = {}
     hits: list[Hit] = []
     told: set[tuple] = set()  # a whole state repeats the records before it
+    begun = _begun_with(rec)
 
     def add(found: list[Hit]) -> None:
         for h in found:
@@ -244,6 +269,12 @@ def read(rec: Rec) -> tuple[list[Hit], list[Fitted]]:
                 if entity in places:
                     add(_strike(block.tick, entity, places[entity], _damage(body[at : at + size])))
                 continue
+            if obj in begun and component == 0x1F and size >= 46:
+                place = _place(body, at + 6, at + 22)
+                if place:
+                    kind, extent = TYPES[begun.pop(obj)]
+                    spot[obj] = place
+                    fitted[obj] = Fitted(block.tick, block.tick, 0, obj, kind, *place[0], place[1], extent, standing=True)
             if obj in fitted:
                 if obj in spot:
                     add(_strike(block.tick, fitted[obj].entity, spot[obj], _damage(body[at : at + size]), obj))
@@ -271,6 +302,8 @@ def read(rec: Rec) -> tuple[list[Hit], list[Fitted]]:
 def who(fits: list[Fitted], defenders: dict[str, list[tuple]]) -> None:
     """Names who put each thing on its slot: the defender who stood at it longest from its start until it was in place."""
     for f in fits:
+        if f.standing:
+            continue
         best = (0, None)
         for name, track in defenders.items():
             n = sum(1 for s in track if f.start <= s[0] <= f.tick
@@ -280,12 +313,24 @@ def who(fits: list[Fitted], defenders: dict[str, list[tuple]]) -> None:
         f.player = best[1]
 
 
+def worn(hits: list[Hit]) -> int | None:
+    """The tick at which a barricade had taken what fells it (`WEAR`); `hits` on it, in time order."""
+    left = 1.0
+    for h in hits:
+        force = kinds().get(h.kind, {}).get("force", 0)
+        left -= 1.0 if force >= FELLS else WEAR.get(force, 0.0)
+        if left < 1e-6:
+            return h.tick
+    return None
+
+
 def cleared(fits: list[Fitted], hits: list[Hit], tracks: list[list[tuple]]) -> None:
     """
     When a barricade was down for good: the replay tells every hit on it but
-    not that it fell, so it is down from the last hit before somebody first
-    went through it (a step across its plane, feet between its lower edge
-    and half a metre under it, inside its width).
+    not that it fell, so it is down once it had taken what fells one (`worn`),
+    or from the last hit before somebody first went through it (a step across
+    its plane, feet between its lower edge and half a metre under it, inside
+    its width), whichever is first.
     """
     for f in fits:
         if f.kind != "barricade" or not f.size:
@@ -305,8 +350,11 @@ def cleared(fits: list[Fitted], hits: list[Hit], tracks: list[list[tuple]]) -> N
                     if f.size[0] <= x <= f.size[2] and f.size[1] - 0.5 <= y <= f.size[3] and abs(here[2]) + abs(was[1][2]) < 1.0:
                         first = s[0]
                 was = (s[0], here)
-        if first is not None:
-            f.cleared = max((h.tick for h in hits if h.fitted == f.object and h.tick <= first), default=first)
+        on = [h for h in hits if h.fitted == f.object]
+        fell = worn(on)
+        if first is not None and (fell is None or first < fell):
+            fell = max((h.tick for h in on if h.tick <= first), default=first)
+        f.cleared = fell
 
 
 #: What going off means for a gadget (`effect_start` rows), by its name; a game's own radius where a hit on the level
@@ -363,8 +411,8 @@ def changes(hits: list[Hit], fits: list[Fitted], seconds, owner) -> list[dict]:
     out: list[dict] = []
     index = {f.object: i for i, f in enumerate(fits)}
     for i, f in enumerate(fits):
-        d = {"t": seconds(f.tick), "from": seconds(f.start), "kind": "fit", "id": i, "what": f.kind, "slot": str(f.entity),
-             "p": [round(v, 3) for v in (f.x, f.y, f.z)], "q": [round(v, 5) for v in f.turn], "size": list(f.size or ())}
+        d = {"t": seconds(f.tick), "from": seconds(f.start), "kind": "fit", "id": i, "what": f.kind,
+             **({"standing": True} if f.standing else {"slot": str(f.entity)}), "p": [round(v, 3) for v in (f.x, f.y, f.z)], "q": [round(v, 5) for v in f.turn], "size": list(f.size or ())}
         if f.player:
             d["player"] = f.player
         if f.cleared is not None:
@@ -383,6 +431,7 @@ def changes(hits: list[Hit], fits: list[Fitted], seconds, owner) -> list[dict]:
         else:
             d["r"] = h.r
         player, gadget = owner(h.source)
+        gadget = kinds().get(h.kind, {}).get("of") or gadget
         if player:
             d["player"] = player
         if gadget:

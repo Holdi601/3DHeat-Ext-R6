@@ -696,7 +696,8 @@ def _placed(fitted: list, counted: list[Event]) -> list[Event]:
     """A `reinforce` or `barricade` event for each thing put on a slot, with the team's count left where it adds up."""
     walls = [f for f in fitted if f.kind != "barricade"]
     left = [e.text for e in sorted(counted, key=lambda e: e.tick or 0)]
-    out = [Event("barricade", f.tick, None, player=f.player, fitted=f) for f in fitted if f.kind == "barricade"]
+    out = [Event("barricade", f.tick, None, player=f.player, fitted=f) for f in fitted
+           if f.kind == "barricade" and not f.standing]
     for i, f in enumerate(walls):
         out.append(Event("reinforce", f.tick, None, player=f.player, text=left[i] if len(left) == len(walls) else None,
                          fitted=f))

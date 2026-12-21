@@ -87,8 +87,8 @@ NOT_READ = [
     "reinforcements, barricades and holes in 2024 recordings: their packets carry no ids of the level's parts; there "
     "only when a reinforcement was made is read (the team's count left), who made it is inferred (`inferred` = 1 / "
     "the number of defenders who stood still)",
-    "a barricade falling: every hit on it is read, its fall is not; it counts as down from the last hit before "
-    "somebody first went through it",
+    "a barricade falling: every hit on it is read, its fall is not; it counts as down once it had taken what fells one "
+    "(3 blows, 20 bullets: measured), or from the last hit before somebody first went through it",
     "when a smoke, gas or fire ends: a gadget's object leaves the game as it goes off (`effect_start`) and nothing "
     "in the recording stands for the cloud, so there is no `effect_end`",
     "camera use and doors: kept only as other objects' positions (entities: id, tick, checked position; what each "
@@ -163,6 +163,28 @@ def gadget_type(kit: dict[str, str], track: list) -> tuple[str, float]:
     return f"{g} / {a}", float("nan")
 
 
+def told_by_damage(r: Round) -> dict[int, str]:
+    """
+    The gadgets named by the damage they did: most kinds of damage are one
+    gadget's own (`of` in `damage_kinds.json`, seen in 11 matches). A drone
+    that opens a wall is its owner's charge. Only players' gadgets: a body
+    does all its owner's shots, and no object at all the holes a round begins
+    with.
+    """
+    out: dict[int, str] = {}
+    theirs = {o for p in r.players for o, kind in p.objects.items() if kind != "operator"}
+    drones = {o: p for p in r.players for o, kind in p.objects.items() if kind == "drone"}
+    for h in r.hits:
+        d = damage.kinds().get(h.kind, {})
+        if h.source not in theirs:
+            continue
+        if "of" in d:
+            out.setdefault(h.source, d["of"])
+        elif h.source in drones and d.get("force", 0) >= 100_000 and d.get("r", 0) >= 1:
+            out.setdefault(h.source, gear(drones[h.source]).get("ability") or label(catalog.data().get("drone"))[0])
+    return out
+
+
 #: A gadget's object appears up to ~4 s before its use is counted (it is in hand, primed or being placed)
 #: and up to ~1 s after: ticks.
 APPEAR_BEFORE, APPEAR_AFTER = 150, 40
@@ -173,13 +195,15 @@ def match_uses(r: Round) -> tuple[dict[int, items.Use], dict[int, int], list[ite
     The round's uses (`r.uses`, plus a deploy for each drone as its object
     appears) and which gadget object each one put out: the owner's gadget
     object that appeared nearest in time to the use (`APPEAR_BEFORE`,
-    `APPEAR_AFTER`), each object once. Returns (object -> use, id(use) ->
+    `APPEAR_AFTER`), each object once, never one whose damage names another
+    gadget (`told_by_damage`). Returns (object -> use, id(use) ->
     object, the uses in tick order). A destruction or pick-up of the same
     charge goes with its deploy's object.
     """
     uses = list(r.uses)
     drone_id = int(catalog.data().get("drone") or 0) or None
     by_name = {p.name: p for p in r.players}
+    told = told_by_damage(r)
     used_by: dict[int, items.Use] = {}
     use_track: dict[int, int] = {}
     for pl in r.players:
@@ -201,6 +225,8 @@ def match_uses(r: Round) -> tuple[dict[int, items.Use], dict[int, int], list[ite
         for obj, kind in by_name[u.player].objects.items():
             track = r.tracks.get(obj)
             if kind != "gadget" or not track or obj in used_by:
+                continue
+            if obj in told and told[obj] != label(u.item)[0]:
                 continue
             dt = track[0][0] - u.tick
             if -APPEAR_BEFORE <= dt <= APPEAR_AFTER and (best is None or abs(dt) < best[0]):
@@ -224,9 +250,10 @@ def level_changes(r: Round, number: int, offset: float) -> dict:
     except Exception:  # noqa: BLE001  (said once already, by `_rows`)
         used_by = {}
     bodies = {o: p.name for p in r.players for o in p.objects}
+    told = told_by_damage(r)
 
     def owner(obj: int) -> tuple[str, str]:
-        return bodies.get(obj, ""), label(used_by[obj].item)[0] if obj in used_by else ""
+        return bodies.get(obj, ""), told.get(obj) or (label(used_by[obj].item)[0] if obj in used_by else "")
 
     return {"round": number, "changes": damage.changes(r.hits, r.fitted, lambda t: round(offset + (r.seconds(t) or 0.0), 3),
                                                        owner)}
@@ -366,17 +393,20 @@ def _rows(r: Round, number: int, offset: float, match: str,
     except Exception as e:  # noqa: BLE001  (a gadget not matched to its object never costs the round)
         print(f"  round {number}: gadget objects not matched to uses ({type(e).__name__}: {e})", file=sys.stderr)
         used_by, use_track, uses = {}, {}, list(r.uses)
+    told = told_by_damage(r)
     for pl in r.players:
         for obj, kind in sorted(pl.objects.items(), key=lambda kv: (r.tracks.get(kv[0]) or [(1 << 40,)])[0][0]):
             track = r.tracks.get(obj, [])
             yaw = float("nan")
             line = tl.get(obj)
             heads: list[tuple[int, float, float, float, float]] = []
-            # A gadget object is named after the gadget or ability its owner used as it appeared (`match_uses`),
+            # A gadget object is named by the damage it did (`told_by_damage`), else after the gadget or ability its owner
+            # used as it appeared (`match_uses`),
             # else from the loadout and the way it moves (`gadget_type`).
             name = track_name[obj]
             gtype, gconf = ("", float("nan")) if kind == "operator" else \
                 (drone_name, 1.0) if kind == "drone" else \
+                (told[obj], 1.0) if obj in told else \
                 (label(used_by[obj].item)[0], 0.9) if obj in used_by else \
                 gadget_type(kit.get(pl.name, none_kit), track)
             for tick, x, y, z, raw, _flags, _size in track:
