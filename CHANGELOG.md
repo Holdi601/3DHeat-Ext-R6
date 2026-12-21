@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.17.1
+
+- Operator models in their own colours: `models` reads the colour maps from the game's texture banks where they are
+  installed (`--game`, `--oodle`; read only, the banks' tables kept in `<cache>/texture-banks.json`) and draws each
+  model as the operator wears its first uniform: one primitive per material slot, texture coordinates, the uniform's
+  own materials, the cloth dyed as the game dyes it, hair cut out by its alpha. Before, the models were shapes
+  without any colour. Without the banks the models are written as before and `model-pack.json` says why
+  (`textures.why`).
+- Heads and other parts were written with all their levels of detail on top of each other in `lod0`; the levels now
+  come from the mesh's own table.
+- The pack stays on your machine like the maps: never share it.
+
 ## 0.17.0
 
 - How a player stands is read: `stance` (stand, crouch, prone), `crouch` and `prone` (0 to 1, how far the body is on its

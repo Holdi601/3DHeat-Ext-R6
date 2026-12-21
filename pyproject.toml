@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "heat3d-ext-r6"
-version = "0.17.0"
+version = "0.17.1"
 description = "Rainbow Six Siege Match Replays (.rec) and the maps of your own install for the 3DHeat viewer"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Holdi601" }]
 requires-python = ">=3.10"
-dependencies = ["pyarrow>=15", "numpy>=1.24", "zstandard>=0.22"]
+dependencies = ["pyarrow>=15", "numpy>=1.24", "zstandard>=0.22", "Pillow>=10.0"]
 
 [project.optional-dependencies]
 test = ["pytest>=8.0"]

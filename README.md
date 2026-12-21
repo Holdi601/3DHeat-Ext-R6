@@ -495,7 +495,7 @@ feet are from the floors of a level.
 ## Operator models
 
 ```
-heat3d-r6-maps models --cache <out>/.unpacked --out <folder> [OPERATOR...]
+heat3d-r6-maps models --cache <out>/.unpacked --out <folder> [--game <folder>] [--oodle <dll>] [OPERATOR...]
 ```
 
 Reads the archives `map` (or `unpack`) unpacked and writes a 3DHeat model
@@ -510,6 +510,18 @@ the joints from the body's own bones (pelvis, spine, neck, head, hips, knees,
 ankles, shoulders, elbows, wrists; left is the operator's left, -z). Skopos
 (a robot body) is not written.
 
+Each model is drawn as the operator wears its first uniform and headgear (the
+first the operator's record names): one primitive per material slot, with
+texture coordinates and that material's colour map (at most 512 pixels, JPEG;
+hair strands PNG, cut out by their alpha). The colour maps are read from the
+game's texture banks where they are installed (`--game` or `HEAT3D_R6_GAME`,
+read only), which needs Oodle (`--oodle` or `HEAT3D_OODLE`) and Pillow; the
+banks' tables are kept in `<cache>/texture-banks.json` for the next run.
+Without them the models are written untextured and `model-pack.json` says why
+(`textures.why`); `--no-textures` asks for that. The cloth is dyed as the game
+dyes it: where a material's dye mask (or, without one, its colour map's alpha)
+says, the colour map times twice the dye (0.5 changes nothing).
+
 ```
 operator   kind 11a20649; its ability record (d0ec9ccc) holds its working
            name, a string `4d ce c9 5f, length:u32, text`
@@ -518,8 +530,27 @@ uniform    kind 03590dc3, headgear kind 9095abae: name the operator record
 wrapper    kind 7dfeb735: bones `dc 1a 32 f8, name hash:u32, 4x4 matrix`
            (the inverse bind pose), then the mesh
 skinned    kind abeb2dfb with header word 11 non-zero: float32 x, y, z per
-mesh       vertex first, then the other vertex streams, u16 triangles; the
-           levels of detail one after the other, each over the same vertices
+mesh       vertex first, then three streams of 4 bytes a vertex, then the
+           texture coordinates (two half floats a vertex), then the rest;
+           u16 triangles; the levels of detail one after the other, each over
+           the same vertices. After the triangles a table, per level and
+           material slot nine u32s (_, 0, vertices, first cluster, clusters,
+           slot, the level's triangles, 0, 0), clusters of 64 triangles, the
+           last of a submesh padded; header word 19 is the number of slots
+material   kind 505a2021: its texture stubs; float4 dyes (name hashes
+           b89d11a6, da050c32, 5a5f42a7, type byte 0d); a wrapper names its
+           mesh's materials by slot right after the mesh
+override   in a uniform's prefab: `ac 6c f8 73, model's material:u64, look's
+           material:u64`
+stub       kind 87ce3d94: its last 8 bytes name its descriptor; the byte 15
+           before the end its use (0 colour, 1 normal, 2 masks, 7 dye mask)
+descriptor kind 07ca0c90: use:u32, format:u32 (2 and 3 BC1, 4 BC2, 5 BC3,
+           6 BC5, 14 BC4); after `77 7d 69 6f`: _, width, height, depth,
+           mips; then its data resources' ids
+data       kind d7b5c478 in the texture banks (`*textures*.forge`, whose
+           header records are 28 bytes, the size's top bits flags): after
+           `3d 4b 0c c3`, size:u32 (+4), a u32, the pixels: one mip, or the
+           mip chain's tail from some mip down
 ```
 
 The operators share one skeleton: the joints are picked by their bones' name

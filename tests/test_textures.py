@@ -1,0 +1,292 @@
+"""
+The operators' colour maps on synthetic data: a texture bank's longer header records, descriptors, BC1 pixels, the
+skinned mesh's submesh table and texture coordinates, a look's material overrides and dyes, and a pack drawn
+with them. Nothing here comes from the game.
+"""
+
+from __future__ import annotations
+
+import json
+import struct
+
+import numpy as np
+import pytest
+
+from heat3d_ext_r6.maps import forge, glb, level, models, textures
+from test_models import (BODY, HAT, HEAD, LINK, LINK2, OP, PREFAB, PREFAB2, SIDES, UNIFORM, HEADGEAR, ABILITY,
+                         WRAP_BODY, WRAP_HAT, WRAP_HEAD, _box, _ids, _resource, _skinned, _wrapper)
+
+MAT_OWN, MAT_LOOK, MAT_SKIN = 0x5E00000050, 0x5E00000051, 0x5E00000052
+STUB_RED, STUB_BLUE, STUB_MASK, STUB_MASKS = 0x5E00000060, 0x5E00000061, 0x5E00000062, 0x5E00000063
+DESC_RED, DESC_BLUE, DESC_MASK = 0x5E00000070, 0x5E00000071, 0x5E00000072
+DATA_RED, DATA_BLUE, DATA_MASK = 0x5E00000080, 0x5E00000081, 0x5E00000082
+PREFAB_LOOK = 0x5E00000024
+MAT_HAIR, MAT_HAIR_SHARED = 0x5E00000053, 0x5E00000054
+
+
+def _bc1(rgb565: int, w: int, h: int) -> bytes:
+    """A BC1 image of one colour (every texel takes the first endpoint)."""
+    return struct.pack("<HHI", rgb565, rgb565, 0) * (max(1, w // 4) * max(1, h // 4))
+
+
+def _data(rid: int, pixels: bytes) -> bytes:
+    """A texture bank's data resource: its mark, size (pixels + 4), a word, the pixels, a trailer."""
+    payload = bytes(12) + textures.PIXEL_MARK + struct.pack("<II", len(pixels) + 4, 7) + pixels + bytes(40)
+    return _resource(textures.DATA, rid, payload)
+
+
+def _descriptor(rid: int, use: int, fmt: int, w: int, h: int, data: list[int]) -> bytes:
+    head = struct.pack("<IIIQ", textures.DESCRIPTOR, use, fmt, 0) + bytes(20)
+    sizes = textures.SIZE_MARK + struct.pack("<8I", 1, w, h, 1, 1, 5, 0, 0)
+    return _resource(textures.DESCRIPTOR, rid, head + sizes + b"".join(struct.pack("<Q", d) for d in data))
+
+
+def _stub(rid: int, use: int, descriptor: int) -> bytes:
+    return _resource(textures.STUB, rid, struct.pack("<I", textures.STUB) + bytes([use]) + bytes(6)
+                     + struct.pack("<Q", descriptor))
+
+
+def _material(rid: int, stubs: list[int], dyes: list[tuple[float, float, float]] | None = None) -> bytes:
+    out = _ids(*stubs) + bytes(16)
+    for h, c in zip(models.DYES, dyes or []):
+        out += struct.pack("<II", h, 0) + bytes.fromhex("00000d0000000000") + struct.pack("<4f", *c, 1.0)
+    return _resource(level.MATERIAL, rid, out)
+
+
+def _bank(path, resources: list[tuple[int, bytes]]) -> None:
+    """A texture bank: one entry per resource, header records of 28 bytes with the size flagged."""
+    def block(*chunks: bytes) -> bytes:
+        head = forge.BLOCK + struct.pack("<HBII", 3, 0x0F, 0x80040000, len(chunks))
+        head += b"".join(struct.pack("<II", len(c), len(c)) for c in chunks)
+        return head + b"".join(b"\x00\x00\x00\x00" + c for c in chunks)
+
+    out = bytearray(forge.MAGIC + struct.pack("<I", 34))
+    out += bytes(-len(out) % forge.PAGE)
+    for rid, body in resources:
+        header = struct.pack("<IQI", 1, rid, len(body) | 0x40000000) + bytes(16)
+        out += block(header) + block(body)
+        out += bytes(-len(out) % forge.PAGE)
+    path.write_bytes(bytes(out))
+
+
+def _no_oodle(data: bytes, size: int) -> bytes:
+    raise AssertionError("nothing here is packed")
+
+
+#: Red and blue in RGB565.
+RED, BLUE = 0xF800, 0x001F
+
+
+def test_bank_entries_with_long_records(tmp_path):
+    _bank(tmp_path / "x_textures0.forge", [(DATA_RED, _data(DATA_RED, _bc1(RED, 8, 8)))])
+    with forge.Forge(tmp_path / "x_textures0.forge") as f:
+        (entry,) = list(f.entries())
+        assert entry.resources == [(DATA_RED, len(_data(DATA_RED, _bc1(RED, 8, 8))))]  # the size's flag is dropped
+
+
+def test_descriptor_mips_and_decode():
+    d = textures.describe(DESC_RED, _descriptor(DESC_RED, 0, 2, 16, 8, [DATA_RED, 0x1234]), {DATA_RED})
+    assert (d.use, d.format, d.width, d.height, d.data) == (0, 2, 16, 8, [DATA_RED])
+    d.mips = 5
+    sizes = textures.mip_sizes(16, 8, 5, 8)
+    assert sizes == [64, 16, 8, 8, 8]
+    assert textures.first_mip(d, 64) == 0 and textures.first_mip(d, 16 + 8 + 8 + 8) == 1
+    tail = _bc1(BLUE, 8, 4) + _bc1(BLUE, 4, 4) * 3
+    px = textures.decode(d, tail, largest=8)
+    assert px.shape == (4, 8, 3) and (px == [0, 0, 255]).all()
+    assert textures.pixels(_data(DATA_RED, b"abcd")) == b"abcd"
+    with pytest.raises(textures.TextureError):
+        textures.decode(textures.Descriptor(1, 0, 99, 4, 4, 1, []), b"", 4)
+    assert textures.stub_use(_stub(STUB_RED, 7, DESC_RED)) == 7
+    assert textures.stub_target(_stub(STUB_RED, 7, DESC_RED)) == DESC_RED
+
+
+def test_banks_read_and_keep_their_index(tmp_path):
+    game = tmp_path / "game"
+    game.mkdir()
+    _bank(game / "a_bnk_textures1.forge", [(DATA_RED, _data(DATA_RED, _bc1(RED, 4, 4))),
+                                           (DATA_BLUE, _data(DATA_BLUE, _bc1(BLUE, 4, 4)))])
+    (game / "a_bnk_mesh.forge").write_bytes(b"not a bank")
+    index = tmp_path / textures.INDEX
+    banks = textures.Banks(game, _no_oodle, index)
+    assert DATA_RED in banks and DATA_BLUE in banks
+    assert textures.pixels(banks.read(DATA_BLUE)) == _bc1(BLUE, 4, 4)
+    banks.close()
+    saved = json.loads(index.read_text(encoding="utf-8"))
+    assert list(saved) == ["a_bnk_textures1.forge"]
+    again = textures.Banks(game, _no_oodle, index)  # read from the index, the archive not walked again
+    assert again.where == banks.where
+    again.close()
+
+
+def _textured_mesh(rid: int, points: np.ndarray, uv: np.ndarray, levels: list[list[tuple[int, list]]],
+                   nslots: int) -> bytes:
+    """
+    A skinned mesh with its submesh table: per level, (slot, triangles) in the order given; each submesh padded to
+    clusters of 64 triangles with degenerate ones, its table record naming the slot.
+    """
+    n, stride = len(points), 36
+    vb = np.asarray(points, "<f4").tobytes() + bytes(n * 12) + np.asarray(uv, "<f2").tobytes() + bytes(n * 8)
+    tris, records, cluster = [], [], 0
+    for lv in levels:
+        total = sum(len(t) for _, t in lv)
+        for slot, t in lv:
+            count = -(-len(t) // models.CLUSTER)
+            tris += t + [(0, 0, 0)] * (count * models.CLUSTER - len(t))
+            records.append((3, 0, n, cluster, count, slot, total, 0, 0))
+            cluster += count
+    ib = np.array(tris, dtype="<u2").tobytes()
+    words = [models.MESH, 0, 0, 0, 0, 0, 1, stride, len(vb), len(ib), 0, 7] + [0] * 7 + [nslots] + [0] * 4
+    table = bytes(64) + b"".join(struct.pack("<9I", *r) for r in records) + bytes(40)
+    return _resource(models.MESH, rid, struct.pack("<24I", *words) + vb + ib + table)
+
+
+BOX_PTS = _box((-0.3, -0.15, 0.0), (0.3, 0.15, 1.5))
+BOX_UV = np.array([[0.1 * k, 0.05 * k] for k in range(8)], dtype=np.float32)
+
+
+def test_submesh_table_and_texture_coordinates():
+    body = _textured_mesh(BODY, BOX_PTS, BOX_UV,
+                          [[(1, SIDES[:4]), (0, SIDES[4:])],  # slots in any order
+                           [(0, SIDES[:6]), (1, [])]],        # a level that leaves a slot out
+                          nslots=2)
+    table = models.submeshes(body)
+    assert table == [[(0, 64, 1), (64, 64, 0)], [(128, 64, 0)]]
+    pos, lods, slots = models.decode_skinned_slots(body)
+    assert [len(t) for t in lods] == [12, 6]  # the padding left out
+    assert slots[0].tolist() == [1] * 4 + [0] * 8 and slots[1].tolist() == [0] * 6
+    assert np.allclose(models.texcoords(body), BOX_UV, atol=1e-3)
+    # A mesh without a table keeps the guessed levels and no slots.
+    plain = _skinned(HEAD, BOX_PTS, [SIDES])
+    assert models.submeshes(plain) is None and models.decode_skinned_slots(plain)[2] is None
+
+
+def test_dyes():
+    body = _material(MAT_LOOK, [], [(0.25, 0.5, 0.5), (0.5, 0.5, 0.5), (1.0, 1.0, 1.0)])
+    d = models.dyes(body)
+    assert np.allclose(d[0], [0.25, 0.5, 0.5]) and np.allclose(d[2], [1, 1, 1])
+    assert models.dyes(_material(MAT_OWN, [])) == [None, None, None]
+    grey = np.full((2, 2, 4), 200, dtype=np.uint8)
+    mask = np.zeros((2, 2, 3), dtype=np.uint8)
+    mask[0, 0, 0] = 255  # the first dye at one texel only
+    out = models.dyed(grey, d, mask)
+    assert out[0, 0].tolist() == [100, 200, 200] and out[1, 1].tolist() == [200, 200, 200]
+    # Without a dye mask the map's alpha says where the first dye goes.
+    grey[..., 3] = 0
+    grey[1, 1, 3] = 255
+    out = models.dyed(grey, d, None)
+    assert out[1, 1].tolist() == [100, 200, 200] and out[0, 0].tolist() == [200, 200, 200]
+
+
+def _cache_and_game(tmp_path):
+    """The operator of test_models, its body drawn with two slots; its uniform swaps slot 0's material for red."""
+    root = tmp_path / "unpacked"
+    name = b"!!PANACHE"
+    body = _textured_mesh(BODY, BOX_PTS, BOX_UV, [[(0, SIDES[:6]), (1, SIDES[6:])]], nslots=2)
+    resources = [
+        (OP, models.OPERATOR, _resource(models.OPERATOR, OP, _ids(ABILITY, UNIFORM, HEADGEAR))),
+        (ABILITY, models.ABILITY, _resource(models.ABILITY, ABILITY,
+                                            b"\x4d\xce\xc9\x5f" + struct.pack("<I", len(name)) + name)),
+        (UNIFORM, models.UNIFORM, _resource(models.UNIFORM, UNIFORM, _ids(LINK, OP))),
+        (HEADGEAR, models.HEADGEAR, _resource(models.HEADGEAR, HEADGEAR, _ids(LINK2, OP))),
+        (LINK, models.LINK, _resource(models.LINK, LINK, _ids(PREFAB, PREFAB_LOOK))),
+        (PREFAB, models.PREFAB, _resource(models.PREFAB, PREFAB, _ids(WRAP_BODY))),
+        (PREFAB_LOOK, models.PREFAB, _resource(models.PREFAB, PREFAB_LOOK,
+                                               bytes(8) + models.OVERRIDE + struct.pack("<QQ", MAT_OWN, MAT_LOOK))),
+        (LINK2, models.LINK, _resource(models.LINK, LINK2, _ids(PREFAB2))),
+        (PREFAB2, models.PREFAB, _resource(models.PREFAB, PREFAB2, _ids(WRAP_HEAD, WRAP_HAT))),
+        # A wrapper names its mesh, then (4 bytes on) the mesh's materials by slot, 8 bytes apart.
+        (WRAP_BODY, models.WRAPPER, _resource(models.WRAPPER, WRAP_BODY,
+                                              _ids(BODY) + bytes(4) + struct.pack("<QQ", MAT_OWN, MAT_SKIN))),
+        (WRAP_HEAD, models.WRAPPER, _wrapper(WRAP_HEAD, HEAD, {})),
+        (WRAP_HAT, models.WRAPPER, _wrapper(WRAP_HAT, HAT, {})),
+        (BODY, models.MESH, body),
+        (HEAD, models.MESH, _skinned(HEAD, _box((-0.1, -0.1, 1.4), (0.1, 0.1, 1.8)), [SIDES])),
+        (HAT, models.MESH, _skinned(HAT, _box((-0.12, 1.65, -0.13), (0.12, 1.86, 0.14)), [SIDES])),
+        (MAT_OWN, level.MATERIAL, _material(MAT_OWN, [STUB_BLUE])),
+        # The look's material: red, a dye mask that dyes nothing (black), neutral dyes.
+        (MAT_LOOK, level.MATERIAL, _material(MAT_LOOK, [STUB_RED, STUB_MASK], [(0.5, 0.5, 0.5)] * 3)),
+        (MAT_SKIN, level.MATERIAL, _material(MAT_SKIN, [STUB_BLUE])),
+        # Hair: a look's own names a colour map and masks; the shared one no masks.
+        (MAT_HAIR, level.MATERIAL, _material(MAT_HAIR, [models.HAIR_SHADER, STUB_BLUE, STUB_MASKS])),
+        (MAT_HAIR_SHARED, level.MATERIAL, _material(MAT_HAIR_SHARED, [models.HAIR_SHADER, STUB_BLUE])),
+        (models.HAIR_SHADER, level.SHADER, _resource(level.SHADER, models.HAIR_SHADER, b"")),
+        (STUB_MASKS, textures.STUB, _stub(STUB_MASKS, textures.MASKS, DESC_MASK)),
+        (STUB_RED, textures.STUB, _stub(STUB_RED, textures.COLOUR, DESC_RED)),
+        (STUB_BLUE, textures.STUB, _stub(STUB_BLUE, textures.COLOUR, DESC_BLUE)),
+        (STUB_MASK, textures.STUB, _stub(STUB_MASK, textures.DYE_MASK, DESC_MASK)),
+        (DESC_RED, textures.DESCRIPTOR, _descriptor(DESC_RED, 0, 2, 8, 8, [DATA_RED])),
+        (DESC_BLUE, textures.DESCRIPTOR, _descriptor(DESC_BLUE, 0, 2, 8, 8, [DATA_BLUE])),
+        (DESC_MASK, textures.DESCRIPTOR, _descriptor(DESC_MASK, 7, 2, 8, 8, [DATA_MASK])),
+    ]
+    folder = root / "datapc64"
+    folder.mkdir(parents=True)
+    entries = []
+    for i, (rid, kind, b) in enumerate(resources):
+        f = f"{i:04d}_{rid:016x}.bin"
+        (folder / f).write_bytes(b)
+        entries.append({"entry": f"{i:x}", "resources": [{"id": f"{rid:x}", "kind": f"{kind:08x}", "file": f}]})
+    (folder / "index.json").write_text(json.dumps({"archive": "datapc64.forge", "complete": True, "entries": entries}))
+    game = tmp_path / "game"
+    game.mkdir()
+    _bank(game / "x_bnk_textures0.forge", [(DATA_RED, _data(DATA_RED, _bc1(RED, 8, 8))),
+                                           (DATA_BLUE, _data(DATA_BLUE, _bc1(BLUE, 8, 8))),
+                                           (DATA_MASK, _data(DATA_MASK, _bc1(0, 8, 8)))])
+    return root, game
+
+
+def _colour_of(doc: dict, blob: bytes, prim: dict) -> np.ndarray:
+    from io import BytesIO
+
+    from PIL import Image
+
+    tex = doc["materials"][prim["material"]]["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+    view = doc["bufferViews"][doc["images"][doc["textures"][tex]["source"]]["bufferView"]]
+    data = blob[view["byteOffset"]:view["byteOffset"] + view["byteLength"]]
+    return np.asarray(Image.open(BytesIO(data)).convert("RGB")).reshape(-1, 3).mean(0)
+
+
+def test_pack_with_colour_maps(tmp_path):
+    root, game = _cache_and_game(tmp_path)
+    banks = textures.Banks(game, _no_oodle, root / textures.INDEX)
+    pack = models.build(root, tmp_path / "pack", banks=banks)
+    banks.close()
+    u = pack["units"]["sens"]
+    assert u["textured"] == 2 and pack["textures"]["read"] == 2 and not pack["textures"]["failed"]
+    doc, blob = glb.read(tmp_path / "pack" / "sens.glb")
+    lod0 = doc["nodes"][doc["nodes"][doc["scenes"][0]["nodes"][0]]["children"][0]]
+    body = next(doc["nodes"][c] for c in lod0["children"] if doc["nodes"][c]["name"] == "body")
+    prims = doc["meshes"][body["mesh"]]["primitives"]
+    assert len(prims) == 2 and all("TEXCOORD_0" in p["attributes"] for p in prims)
+    assert len(glb.accessor(doc, blob, prims[0]["indices"])) == 6 * 3
+    # Slot 0 wears the uniform's material (red), slot 1 its own (blue).
+    assert np.allclose(_colour_of(doc, blob, prims[0]), [255, 0, 0], atol=8)
+    assert np.allclose(_colour_of(doc, blob, prims[1]), [0, 0, 255], atol=8)
+    uv = glb.accessor(doc, blob, prims[0]["attributes"]["TEXCOORD_0"])
+    assert uv.shape[1] == 2 and np.allclose(sorted(uv[:, 0]), sorted(BOX_UV[:, 0]), atol=1e-3)
+
+
+def test_pack_without_banks_says_why(tmp_path):
+    root, _ = _cache_and_game(tmp_path)
+    pack = models.build(root, tmp_path / "pack", no_textures="Oodle is not available")
+    assert pack["textures"] == {"read": 0, "why": "Oodle is not available"}
+    assert pack["units"]["sens"]["textured"] == 0
+    doc, _ = glb.read(tmp_path / "pack" / "sens.glb")
+    assert "images" not in doc
+
+
+def test_shared_hair_material_is_no_colour_map(tmp_path):
+    root, game = _cache_and_game(tmp_path)
+    lib = level.Library(root, kinds=models.KINDS)
+    banks = textures.Banks(game, _no_oodle, None)
+    paint = models.Painter(lib, banks)
+    assert not paint.hair(MAT_HAIR) and paint.hair(MAT_HAIR_SHARED) and not paint.hair(MAT_SKIN)
+    assert paint.image(MAT_HAIR_SHARED) is None and paint.image(MAT_HAIR)[1] == "image/jpeg"
+    banks.close()
+
+
+def test_cut_out_material():
+    w = glb.Writer()
+    m = w.textured("hair", w.image(b"png", "image/png"), cutout=True)
+    assert w.materials[m]["alphaMode"] == "MASK" and w.materials[m]["doubleSided"] is True
+    assert textures.CUTOUT == {4} and textures.FORMATS[4] == (2, 16)  # BC2: its alpha cuts the strands out

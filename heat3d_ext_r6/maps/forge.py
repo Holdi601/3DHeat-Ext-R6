@@ -10,8 +10,10 @@ Siege's asset archives (`.forge`), read by walking their data, not their index.
               compressed:u32), then per chunk checksum:u32 and its bytes; a
               chunk whose two sizes are equal is stored as it is
     header    the header block's data: count:u32, then per resource
-              id:u64 and size:u32; the data blocks hold the resources one
-              after the other, `sum(size)` bytes
+              id:u64 and size:u32 (in the texture banks, `*textures*.forge`,
+              16 more bytes follow and the size's top two bits are flags);
+              the data blocks hold the resources one after the other,
+              `sum(size)` bytes
 
 The file table at the start is not read: every entry starts on a 4 KB
 boundary with a block, so the entries are found by walking the data itself.
@@ -40,6 +42,10 @@ BLOCK = bytes.fromhex("37aafb5799fa1510")
 PAGE = 0x1000
 #: More chunks than this in one block is not a block (chunks are at most 256 KB, entries far smaller than 64 GB).
 MAX_CHUNKS = 1 << 18
+#: A header's resource record: id:u64, size:u32; in the texture banks 16 more bytes follow, and the size's top
+#: two bits are flags (seen: 0x40000000 on every texture).
+RECORD, RECORD_LONG = 12, 28
+SIZE_MASK = 0x3FFFFFFF
 
 Decompress = Callable[[bytes, int], bytes]
 
@@ -151,7 +157,10 @@ def read_entry(data, at: int, decompress: Decompress | None = None) -> Entry:
     count = struct.unpack_from("<I", raw, 0)[0]
     if not 0 < count <= (len(raw) - 4) // 12:
         raise ForgeError(f"entry at {at:#x}: {count} resources in a {len(raw)}-byte header")
-    resources = [struct.unpack_from("<QI", raw, 4 + 12 * i) for i in range(count)]
+    # The texture banks' records are longer (`RECORD_LONG`) and flag their sizes in the top bits.
+    step = RECORD_LONG if len(raw) - 4 == RECORD_LONG * count else RECORD
+    resources = [(rid, size & SIZE_MASK) for rid, size in
+                 (struct.unpack_from("<QI", raw, 4 + step * i) for i in range(count))]
     entry = Entry(at, head.end, resources)
     want, have, p = entry.size, 0, head.end
     while have < want:

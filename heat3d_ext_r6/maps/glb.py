@@ -26,6 +26,8 @@ class Writer:
         self.meshes: list[dict] = []
         self.nodes: list[dict] = []
         self.materials: list[dict] = []
+        self.images: list[dict] = []
+        self.textures: list[dict] = []
 
     def _add(self, array: np.ndarray, target: int, kind: str, component: int, bounds: bool = False) -> int:
         while len(self.blob) % 4:
@@ -42,6 +44,51 @@ class Writer:
 
     def positions(self, points: np.ndarray) -> int:
         return self._add(np.ascontiguousarray(points, dtype=np.float32), 34962, "VEC3", 5126, bounds=True)
+
+    def texcoords(self, uv: np.ndarray) -> int:
+        return self._add(np.ascontiguousarray(uv, dtype=np.float32), 34962, "VEC2", 5126)
+
+    def image(self, data: bytes, mime: str = "image/jpeg") -> int:
+        """An encoded image kept in the file; returns its texture's index (one texture per image, repeating)."""
+        while len(self.blob) % 4:
+            self.blob.append(0)
+        self.views.append({"buffer": 0, "byteOffset": len(self.blob), "byteLength": len(data)})
+        self.blob.extend(data)
+        self.images.append({"bufferView": len(self.views) - 1, "mimeType": mime})
+        self.textures.append({"source": len(self.images) - 1, "sampler": 0})
+        return len(self.textures) - 1
+
+    def textured(self, name: str, texture: int, cutout: bool = False) -> int:
+        """A plain, rough material drawing a texture (`cutout`: its alpha cuts it out); returns its index."""
+        m = {"name": name, "pbrMetallicRoughness": {
+            "baseColorTexture": {"index": texture}, "metallicFactor": 0.0, "roughnessFactor": 1.0}}
+        if cutout:
+            m.update({"alphaMode": "MASK", "alphaCutoff": 0.5, "doubleSided": True})
+        self.materials.append(m)
+        return len(self.materials) - 1
+
+    def plain(self, name: str, colour: tuple[float, float, float] = (0.6, 0.6, 0.6)) -> int:
+        """A rough material of one colour (linear rgb); returns its index."""
+        self.materials.append({"name": name, "pbrMetallicRoughness": {
+            "baseColorFactor": [*map(float, colour), 1.0], "metallicFactor": 0.0, "roughnessFactor": 1.0}})
+        return len(self.materials) - 1
+
+    def mesh_slots(self, name: str, positions: int, texcoords: int | None,
+                   parts: list[tuple[np.ndarray, int | None]]) -> int:
+        """A mesh of one primitive per (triangles, material) over shared positions and texture coordinates."""
+        small = self.accessors[positions]["count"] < 65535
+        prims = []
+        for triangles, material in parts:
+            tris = np.ascontiguousarray(triangles, dtype=np.uint16 if small else np.uint32).reshape(-1)
+            attrs = {"POSITION": positions}
+            if texcoords is not None:
+                attrs["TEXCOORD_0"] = texcoords
+            prim = {"attributes": attrs, "indices": self._add(tris, 34963, "SCALAR", 5123 if small else 5125)}
+            if material is not None:
+                prim["material"] = material
+            prims.append(prim)
+        self.meshes.append({"name": name, "primitives": prims})
+        return len(self.meshes) - 1
 
     def glass(self) -> int:
         """The see-through material: the viewer draws its parts last and lets what is behind them show."""
@@ -89,6 +136,10 @@ class Writer:
         }
         if self.materials:
             doc["materials"] = self.materials
+        if self.images:
+            doc["images"] = self.images
+            doc["textures"] = self.textures
+            doc["samplers"] = [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]
         if extras:
             doc["asset"]["extras"] = extras
         text = json.dumps(doc, separators=(",", ":")).encode()
@@ -128,6 +179,6 @@ def accessor(doc: dict, blob: bytes, index: int) -> np.ndarray:
     a = doc["accessors"][index]
     view = doc["bufferViews"][a["bufferView"]]
     kind = {5125: np.uint32, 5126: np.float32, 5123: np.uint16}[a["componentType"]]
-    width = {"SCALAR": 1, "VEC3": 3}[a["type"]]
+    width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3}[a["type"]]
     arr = np.frombuffer(blob, kind, count=a["count"] * width, offset=view.get("byteOffset", 0) + a.get("byteOffset", 0))
     return arr.reshape(a["count"], width) if width > 1 else arr

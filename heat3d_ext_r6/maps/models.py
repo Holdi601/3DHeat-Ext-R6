@@ -30,7 +30,10 @@ What the archives hold, worked out here from the installed game's files:
                   again at the first vertices)
 
 The look written is each operator's default: the body most of the operator's
-uniforms use, the head and headgear most of the headgear records use. The
+uniforms use, the head and headgear most of the headgear records use, each
+drawn with the materials of the first record (in the operator's own order) that
+wears it, its colour maps read from the installation's texture banks
+(`textures.py`) and dyed as the game dyes them. The
 models are in the game's bind pose (an A-pose: arms out and down, about 45
 degrees); `rig.pose` says so, with the joints from the body's own bones.
 
@@ -55,7 +58,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import __version__
-from . import glb, level
+from . import glb, level, textures
 
 OPERATOR, ABILITY = 0x11A20649, 0xD0EC9CCC
 UNIFORM, HEADGEAR = 0x03590DC3, 0x9095ABAE
@@ -63,7 +66,14 @@ LINK, PREFAB = 0x7FE5F877, 0x590E73FB
 WRAPPER, MESH = level.WRAPPER, level.MESH
 #: Kinds walked from a uniform or headgear record to its models.
 WALK = (LINK, PREFAB, WRAPPER)
-KINDS = (OPERATOR, ABILITY, UNIFORM, HEADGEAR, LINK, PREFAB, WRAPPER, MESH)
+KINDS = (OPERATOR, ABILITY, UNIFORM, HEADGEAR, LINK, PREFAB, WRAPPER, MESH,
+         level.MATERIAL, level.SHADER, textures.STUB, textures.DESCRIPTOR)
+#: In a prefab: a material a look draws in place of a model's own, `ac 6c f8 73, model's:u64, look's:u64`.
+OVERRIDE = bytes.fromhex("ac6cf873")
+#: Triangles per cluster in a skinned mesh's index buffer (its submesh table counts clusters).
+CLUSTER = 64
+#: Widest colour map written (pixels); the models are seen small.
+TEXTURE_SIZE = 512
 NAME = re.compile(rb"\x4d\xce\xc9\x5f(.{4})", re.S)
 BONE = bytes.fromhex("dc1a32f8")
 #: Working names -> public names (as the catalogue has them).
@@ -80,6 +90,9 @@ class Part:
     lods: list[tuple[np.ndarray, np.ndarray]]  # per level of detail: positions (pack frame), triangles
     top: float  # highest point, metres
     height: float
+    slots: list[np.ndarray] | None = None  # per level of detail: each triangle's material slot
+    uvs: list[np.ndarray] | None = None  # per level of detail: each vertex's texture coordinates
+    materials: list[int] = field(default_factory=list)  # per slot: the material the look draws it with
 
 
 @dataclass
@@ -168,19 +181,107 @@ def skinned(body: bytes) -> bool:
 
 def decode_skinned(body: bytes) -> tuple[np.ndarray, list[np.ndarray]]:
     """(positions [V, 3] in the game frame, triangles of each level of detail)."""
+    pos, lods, _ = decode_skinned_slots(body)
+    return pos, lods
+
+
+def _layout(body: bytes) -> tuple[int, int, int, int, int, int]:
+    """(vertex bytes' start, vertices, stride, vertex bytes, index bytes, material slots) of a skinned mesh."""
     _, _, at = level.head(body)
     w = struct.unpack_from("<24I", body, at + 12)
     stride, vbytes, ibytes = w[7], w[8], w[9]
     if not stride or vbytes % stride:
         raise ValueError("skinned mesh with an unexpected vertex layout")
-    n = vbytes // stride
-    buf = at + 108
+    return at + 108, vbytes // stride, stride, vbytes, ibytes, w[19]
+
+
+def decode_skinned_slots(body: bytes) -> tuple[np.ndarray, list[np.ndarray], list[np.ndarray] | None]:
+    """
+    (positions [V, 3] in the game frame, triangles of each level of detail, each triangle's material slot per
+    level or None). With the mesh's submesh table (`submeshes`) the levels and slots are the table's, the padding
+    triangles left out; without one the levels are guessed (`split_lods`) and the slots unknown.
+    """
+    buf, n, _stride, vbytes, ibytes, _ = _layout(body)
     pos = np.frombuffer(body, "<f4", count=n * 3, offset=buf).reshape(n, 3).astype(np.float64)
     idx = np.frombuffer(body, "<u2", count=ibytes // 2, offset=buf + vbytes)
     tris = idx[: len(idx) // 3 * 3].reshape(-1, 3).astype(np.int64)
     if not np.isfinite(pos).all() or (len(tris) and tris.max() >= n):
         raise ValueError("skinned mesh does not decode")
-    return pos, split_lods(tris)
+    table = submeshes(body)
+    if table is None:
+        return pos, split_lods(tris), None
+    lods, slots = [], []
+    for level_ in table:
+        t = np.concatenate([tris[a:a + c] for a, c, _ in level_])
+        s = np.concatenate([np.full(c, k, dtype=np.int64) for _, c, k in level_])
+        keep = (t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])
+        lods.append(t[keep])
+        slots.append(s[keep])
+    return pos, lods, slots
+
+
+def submeshes(body: bytes) -> list[list[tuple[int, int, int]]] | None:
+    """
+    A skinned mesh's submesh table: per level of detail its submeshes as (first triangle, triangles, material
+    slot). The table stands after the index bytes: per level and slot nine u32s, `(_, 0, vertices, first cluster,
+    clusters, slot, the level's triangles, 0, 0)`, the clusters (`CLUSTER` triangles each, the last of a submesh
+    padded) running on from 0 to the end of the index bytes; a slot a level leaves out has none. None where no
+    such table is found.
+    """
+    buf, n, _stride, vbytes, ibytes, nslots = _layout(body)
+    total = ibytes // 6
+    if total % CLUSTER or not nslots:
+        return None
+    clusters = total // CLUSTER
+    start = buf + vbytes + ibytes
+    for align in range(4):
+        m = (len(body) - start - align) // 4
+        if m < 9:
+            continue
+        u = np.frombuffer(body, "<u4", count=m, offset=start + align)
+        # A first record: (_, 0, vertices, 0, clusters, slot, _, 0, 0).
+        cand = np.nonzero((u[1:m - 7] == 0) & (u[3:m - 5] == 0) & (u[5:m - 3] < nslots) & (u[7:m - 1] == 0)
+                          & (u[8:m] == 0) & (u[2:m - 6] > 0) & (u[2:m - 6] <= n) & (u[4:m - 4] > 0))[0]
+        for c in cand.tolist():
+            table = _read_table(u, c, n, clusters, nslots)
+            if table:
+                return table
+    return None
+
+
+def _read_table(u: np.ndarray, at: int, n: int, clusters: int, nslots: int) -> list[list[tuple[int, int, int]]] | None:
+    levels: list[list[tuple[int, int, int]]] = []
+    nxt, seen, prev_total = 0, set(), None
+    while nxt < clusters:
+        if at + 9 > len(u):
+            return None
+        r = u[at:at + 9].tolist()
+        if r[1] or r[7] or r[8] or r[3] != nxt or r[5] >= nslots or not 0 < r[2] <= n:
+            return None
+        # A level's submeshes share its triangle count and each slot once (in any order).
+        if prev_total is None or r[5] in seen or r[6] != prev_total:
+            levels.append([])
+            seen = set()
+        seen.add(r[5])
+        if r[4]:  # a slot a level leaves out has no clusters
+            levels[-1].append((r[3] * CLUSTER, r[4] * CLUSTER, r[5]))
+        nxt, prev_total = r[3] + r[4], r[6]
+        at += 9
+    return levels if nxt == clusters else None
+
+
+def texcoords(body: bytes) -> np.ndarray | None:
+    """
+    Each vertex's texture coordinates: after the positions three streams of four bytes a vertex, then the
+    coordinates, two half floats a vertex. None where they are not plausible coordinates.
+    """
+    buf, n, stride, vbytes, _, _ = _layout(body)
+    if stride < 28 or n * 28 > vbytes:
+        return None
+    uv = np.frombuffer(body, "<f2", count=n * 2, offset=buf + n * 24).reshape(n, 2).astype(np.float32)
+    if not np.isfinite(uv).all() or np.abs(uv).max() > 64:
+        return None
+    return uv
 
 
 def split_lods(tris: np.ndarray) -> list[np.ndarray]:
@@ -263,11 +364,51 @@ def _most(counts: Counter) -> int | None:
     return counts.most_common(1)[0][0] if counts else None
 
 
+def overrides(lib: level.Library, record: int, depth: int = 5) -> dict[int, int]:
+    """The materials a uniform or headgear record draws in place of its models' own (`OVERRIDE`)."""
+    mats = set(lib.ids_of(level.MATERIAL).tolist())
+    out: dict[int, int] = {}
+    seen, todo = {record}, [(record, 0)]
+    while todo:
+        r, d = todo.pop(0)
+        if lib.kind(r) == WRAPPER:
+            continue
+        body = lib.read(r)
+        p = body.find(OVERRIDE)
+        while p != -1 and p + 20 <= len(body):
+            own, drawn = struct.unpack_from("<QQ", body, p + 4)
+            if own in mats and drawn in mats:
+                out.setdefault(own, drawn)
+            p = body.find(OVERRIDE, p + 4)
+        if d < depth:
+            for v in _refs(lib, r, LINK, PREFAB):
+                if v not in seen:
+                    seen.add(v)
+                    todo.append((v, d + 1))
+    return out
+
+
+def ranks(lib: level.Library, operator: int) -> dict[int, int]:
+    """Uniform and headgear records by their place in the operator's record (its first is its default look)."""
+    body = lib.read(operator)
+    _, _, at = level.head(body)
+    out: dict[int, int] = {}
+    for k, (_, v) in enumerate(level.refs(body, lib.ids_of(UNIFORM, HEADGEAR), at + 12)):
+        out.setdefault(v, k)
+    return out
+
+
 def default_look(lib: level.Library, name: str, uniforms: list[int], headgear: list[int],
-                 cache: dict[int, tuple[float, float] | None] | None = None) -> Look:
-    """The body most uniforms use; the head and headgear most headgear records use."""
+                 cache: dict[int, tuple[float, float] | None] | None = None,
+                 order: dict[int, int] | None = None) -> Look:
+    """
+    The body most uniforms use; the head and headgear most headgear records use. Each part is drawn with the
+    materials of the first record (in the operator's own order, `order`) that wears it.
+    """
     look = Look(name, sorted(uniforms) + sorted(headgear))
     cache = {} if cache is None else cache
+    order = order or {}
+    worn: dict[int, list[int]] = {}
 
     def size(mesh: int) -> tuple[float, float] | None:
         if mesh not in cache:
@@ -291,8 +432,10 @@ def default_look(lib: level.Library, name: str, uniforms: list[int], headgear: l
             if s and s[1] > 1.2:
                 bodies[m] += 1
                 wrapper_of[m] = wr
+                worn.setdefault(m, []).append(r)
     for r in headgear:
         for wr, m in models_of(lib, r):
+            worn.setdefault(m, []).append(r)
             s = size(m)
             if not s or s[0] < 1.4 or s[1] > 0.7:
                 continue  # not on the head (a detached piece at the origin) or not head-sized
@@ -309,15 +452,25 @@ def default_look(lib: level.Library, name: str, uniforms: list[int], headgear: l
     for part, m in pick.items():
         if m is None:
             continue
-        pos, lods = decode_skinned(lib.read(m))
+        body = lib.read(m)
+        pos, lods, slots = decode_skinned_slots(body)
+        uv = texcoords(body)
         pos = _z_up(pos)
-        out = []
+        out, uvs = [], []
         for t in lods[:LODS]:
             used = np.unique(t)
             remap = np.full(len(pos), -1, dtype=np.int64)
             remap[used] = np.arange(len(used))
             out.append((to_pack(pos[used]).astype(np.float32), remap[t].astype(np.uint32)))
-        look.parts[part] = Part(m, wrapper_of[m], out, float(pos[:, 2].max()), float(np.ptp(pos[:, 2])))
+            if uv is not None:
+                uvs.append(uv[used])
+        p = Part(m, wrapper_of[m], out, float(pos[:, 2].max()), float(np.ptp(pos[:, 2])))
+        if slots is not None and uv is not None:
+            own = level.materials_of(lib, m, wrapper_of[m])
+            wearer = min(worn.get(m, []), key=lambda r: (order.get(r, 1 << 30), r), default=None)
+            swap = overrides(lib, wearer) if wearer is not None else {}
+            p.slots, p.uvs, p.materials = slots[:LODS], uvs, [swap.get(x, x) for x in own]
+        look.parts[part] = p
         if part == "head" or (part == "headgear" and look.head is None):
             look.head = (pos.min(0) + pos.max(0)) / 2
         if part == "body":
@@ -339,14 +492,185 @@ def _z_up(pos: np.ndarray) -> np.ndarray:
     return np.stack([pos[:, 0], -pos[:, 2], pos[:, 1]], axis=1) if _y_up(pos) else pos
 
 
-def write_glb(look: Look, path: Path, build: str) -> dict:
+#: A material's three dyes: float4 parameters `hash:u32, 0:u32, 00 00 0d 00, 0:u32, r, g, b, a` (the type byte
+#: 0x0d: a colour), by the hashes of their names; 0.5 leaves the colour map as it is.
+DYES = (0xB89D11A6, 0xDA050C32, 0x5A5F42A7)
+_COLOUR_PARAM = bytes.fromhex("00000d0000000000")
+
+
+def dyes(body: bytes) -> list[np.ndarray | None]:
+    """A material's three dye colours (RGB), None where it names one not."""
+    out: list[np.ndarray | None] = []
+    for h in DYES:
+        i = body.find(struct.pack("<I", h))
+        while i != -1 and body[i + 8:i + 16] != _COLOUR_PARAM:
+            i = body.find(struct.pack("<I", h), i + 1)
+        if i == -1 or i + 32 > len(body):
+            out.append(None)
+            continue
+        c = np.array(struct.unpack_from("<3f", body, i + 16), dtype=np.float64)
+        out.append(c if np.isfinite(c).all() and (c >= 0).all() and (c <= 4).all() else None)
+    return out
+
+
+def dyed(rgba: np.ndarray, colours: list[np.ndarray | None], mask: np.ndarray | None) -> np.ndarray:
+    """
+    The colour map as a look wears it: where a dye goes, the map times twice the dye (0.5 changes nothing). With a
+    dye mask, its red, green and blue say where the first, second and third dye go; without, the map's own alpha
+    says where the first goes.
+    """
+    rgb = rgba[..., :3].astype(np.float64) / 255
+    if mask is not None:
+        weights = [mask[..., k].astype(np.float64) / 255 for k in range(3)]
+    else:
+        weights = [rgba[..., 3].astype(np.float64) / 255 if rgba.shape[-1] == 4 else np.zeros(rgb.shape[:2])]
+    tint = np.ones_like(rgb)
+    for w_, c in zip(weights, colours):
+        if c is not None:
+            tint += w_[..., None] * (2 * c - 1)
+    return (np.clip(rgb * tint, 0, 1) * 255 + 0.5).astype(np.uint8)
+
+
+#: The hair shader. A hair material of a look names a colour map, a normal map and masks; the one every look
+#: shares names no masks, and its first map is a sheet of eye and flow maps, not a colour: it is drawn in the
+#: colour of the part's hair (the mean of its cut-out strands).
+HAIR_SHADER = 0x3051C028
+#: Hair where a part has none to take its colour from (linear RGB): dark brown.
+HAIR = (0.03, 0.02, 0.012)
+
+
+def _linear(srgb: np.ndarray) -> np.ndarray:
+    c = srgb / 255
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+class Painter:
+    """
+    The colour maps of the operators' materials, from the game's texture banks (`textures.Banks`): each
+    material's first colour map with its dyes (`dyed`), made once and kept as JPEG.
+    """
+
+    def __init__(self, lib: level.Library, banks: textures.Banks | None, reason: str = ""):
+        self.lib = lib
+        self.banks = banks
+        self.reason = reason  # why there are no textures, where `banks` is None
+        self._known = set(banks.where) if banks else set()
+        self._images: dict[int, tuple[bytes, str, bool] | None] = {}
+        self.mean: dict[int, tuple[float, float, float]] = {}  # a cut-out's mean colour where it is drawn, linear
+        self.failed: dict[str, str] = {}
+
+    def hair(self, material: int) -> bool:
+        """A hair material whose colour map is no hair (see `HAIR_SHADER`)."""
+        if self.lib.kind(material) != level.MATERIAL:
+            return False
+        body = self.lib.read(material)
+        if not any(v == HAIR_SHADER for _, v in level.refs(body, self.lib.ids_of(level.SHADER))):
+            return False
+        maps = self.maps(material)
+        return textures.COLOUR not in maps or textures.MASKS not in maps
+
+    def maps(self, material: int) -> dict[int, int]:
+        """A material's descriptors by use (the first of each)."""
+        out: dict[int, int] = {}
+        if self.lib.kind(material) != level.MATERIAL:
+            return out
+        body = self.lib.read(material)
+        _, _, at = level.head(body)
+        for _, stub in level.refs(body, self.lib.ids_of(textures.STUB), at + 12):
+            sb = self.lib.read(stub)
+            d = textures.stub_target(sb)
+            if self.lib.kind(d) == textures.DESCRIPTOR:
+                out.setdefault(textures.stub_use(sb), d)
+        return out
+
+    def _decode(self, descriptor: int, alpha: bool, size: tuple[int, int] | None = None) -> np.ndarray:
+        d = textures.describe(descriptor, self.lib.read(descriptor), self._known)
+        px = textures.colour_map(d, self.banks, TEXTURE_SIZE, alpha)
+        if size is not None and px.shape[:2] != size:
+            from PIL import Image
+
+            px = np.asarray(Image.fromarray(px).resize((size[1], size[0]), Image.BILINEAR))
+        return px
+
+    def image(self, material: int) -> tuple[bytes, str, bool] | None:
+        """
+        The material's colour map as worn: (encoded image, its type, cut out by its alpha), JPEG or for a cut-out
+        PNG; None where it has none or it cannot be read.
+        """
+        if self.banks is None:
+            return None
+        if material not in self._images:
+            self._images[material] = None
+            maps = self.maps(material)
+            if textures.COLOUR not in maps or self.hair(material):
+                return None
+            try:
+                colour = maps[textures.COLOUR]
+                d = textures.describe(colour, self.lib.read(colour), self._known)
+                cutout = d.format in textures.CUTOUT
+                rgba = self._decode(colour, True)
+                mask = self._decode(maps[textures.DYE_MASK], False, rgba.shape[:2]) if textures.DYE_MASK in maps else None
+                # A cut-out's alpha is its outline, never where a dye goes.
+                rgb = dyed(rgba if not cutout else rgba[..., :3], dyes(self.lib.read(material)), mask)
+                from io import BytesIO
+
+                from PIL import Image
+
+                buf = BytesIO()
+                if cutout:
+                    drawn = rgba[..., 3] >= 128
+                    if drawn.any():
+                        self.mean[material] = tuple(float(v) for v in _linear(rgb[drawn].mean(0)))
+                    Image.fromarray(np.dstack([rgb, rgba[..., 3]])).save(buf, "PNG", optimize=True)
+                    self._images[material] = (buf.getvalue(), "image/png", True)
+                else:
+                    Image.fromarray(rgb).save(buf, "JPEG", quality=88)
+                    self._images[material] = (buf.getvalue(), "image/jpeg", False)
+            except (textures.TextureError, ValueError, KeyError, OSError, struct.error) as e:
+                self.failed[f"{material:x}"] = f"{type(e).__name__}: {e}"
+        return self._images[material]
+
+
+def _part_mesh(w: glb.Writer, part: str, p: Part, k: int, paint: Painter | None, made: dict) -> int:
+    """One part's mesh at level `k`: one primitive per material slot with its colour map where it has one."""
+    lod = min(k, len(p.lods) - 1)
+    pos, t = p.lods[lod]
+    acc = w.positions(pos)
+    if paint is None or paint.banks is None or p.slots is None or p.uvs is None or not p.materials:
+        return w.mesh(part, acc, t)
+    slots = p.slots[lod]
+    pieces = []
+    images = {m: paint.image(m) for m in p.materials}
+    hair = next((paint.mean[m] for m in p.materials if m in paint.mean), HAIR)
+    for slot in np.unique(slots).tolist():
+        mat = p.materials[slot] if slot < len(p.materials) else None
+        img = images.get(mat)
+        if img:
+            key = mat
+        elif mat is not None and paint.hair(mat):
+            key = ("hair", hair)
+        else:
+            key = None
+        if key not in made:
+            if img:
+                made[key] = w.textured(f"{key:x}", w.image(img[0], img[1]), img[2])
+            elif key is not None:
+                made[key] = w.plain("hair", hair)
+            else:
+                made[key] = w.plain("untextured")
+        pieces.append((t[slots == slot], made[key]))
+    return w.mesh_slots(part, acc, w.texcoords(p.uvs[lod]), pieces)
+
+
+def write_glb(look: Look, path: Path, build: str, paint: Painter | None = None) -> dict:
     w = glb.Writer()
     lod_nodes, tris = [], []
+    made: dict = {}
     for k in range(LODS):
         children, count = [], 0
         for part, p in look.parts.items():
-            pos, t = p.lods[min(k, len(p.lods) - 1)]
-            m = w.mesh(part, w.positions(pos), t)
+            t = p.lods[min(k, len(p.lods) - 1)][1]
+            m = _part_mesh(w, part, p, k, paint, made)
             children.append(w.node(part, m))
             count += len(t)
         src = f"lod{min(k, max(len(p.lods) for p in look.parts.values()) - 1)}"
@@ -363,6 +687,7 @@ def write_glb(look: Look, path: Path, build: str) -> dict:
         "height": round(float(hi[1] - lo[1]), 3), "parts": list(look.parts), "tris": tris,
         "lodSources": [w.nodes[n]["extras"]["sourceLod"] for n in lod_nodes],
         "simplified": [False] * LODS, "pivots": {},
+        "textured": sum(1 for key in made if isinstance(key, int)),
     }
     rig = {"format": 1, "pose": "apose", "armed": False}
     points = rig_points(look.bones, look.head)
@@ -380,11 +705,18 @@ def write_glb(look: Look, path: Path, build: str) -> dict:
     return unit
 
 
-def build(cache: Path, out: Path, only: list[str] | None = None, build_id: str = "") -> dict:
+def build(cache: Path, out: Path, only: list[str] | None = None, build_id: str = "",
+          banks: textures.Banks | None = None, no_textures: str = "") -> dict:
+    """
+    The pack. With `banks` (the installation's texture banks) each model is drawn with its look's colour maps;
+    without, untextured, and the pack says why (`no_textures`).
+    """
     lib = level.Library(cache, kinds=KINDS)
     ops = operators(lib)
     uni = looks(lib, UNIFORM, ops)
     hg = looks(lib, HEADGEAR, ops)
+    op_of = {n: o for o, n in sorted(ops.items(), reverse=True)}
+    paint = Painter(lib, banks, no_textures or ("" if banks else "no texture banks given"))
     out.mkdir(parents=True, exist_ok=True)
     units: dict[str, dict] = {}
     failed: dict[str, str] = {}
@@ -395,12 +727,14 @@ def build(cache: Path, out: Path, only: list[str] | None = None, build_id: str =
         if want is not None and key not in want:
             continue
         try:
-            look = default_look(lib, name, uni.get(name, []), hg.get(name, []), sizes)
+            order = ranks(lib, op_of[name]) if name in op_of else {}
+            look = default_look(lib, name, uni.get(name, []), hg.get(name, []), sizes, order)
             if "body" not in look.parts:
                 failed[key] = "no body found"
                 continue
-            units[key] = write_glb(look, out / f"{key}.glb", build_id)
+            units[key] = write_glb(look, out / f"{key}.glb", build_id, paint)
             print(f"  {name}: {', '.join(look.parts)}; {units[key]['tris'][0]} triangles, "
+                  f"{units[key]['textured']} colour maps, "
                   f"{len(units[key]['rig'].get('points', {}))} joints", flush=True)
         except (ValueError, KeyError, struct.error) as e:
             failed[key] = f"{type(e).__name__}: {e}"
@@ -408,6 +742,8 @@ def build(cache: Path, out: Path, only: list[str] | None = None, build_id: str =
             "source": f"heat3d-r6-maps {__version__}", "units": units}
     if failed:
         pack["failed"] = failed
+    pack["textures"] = {"read": len([v for v in paint._images.values() if v]),
+                        "failed": paint.failed} if banks else {"read": 0, "why": paint.reason}
     (out / "model-pack.json").write_text(json.dumps(pack, indent=1, ensure_ascii=False), encoding="utf-8")
     return pack
 
@@ -419,12 +755,46 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--cache", required=True, help="the folder `unpack` or `map` unpacked the archives into")
     ap.add_argument("--out", required=True)
     ap.add_argument("--build", default="", help="the game's build, written into the pack")
+    ap.add_argument("--game", help="your Rainbow Six Siege installation's folder, for the colour maps "
+                                   "(or set HEAT3D_R6_GAME)")
+    ap.add_argument("--oodle", help="path of an oo2core_9_win64.dll from software you have installed "
+                                    "(or set HEAT3D_OODLE); needed to read the texture banks")
+    ap.add_argument("--no-textures", action="store_true", help="write the models without their colour maps")
     args = ap.parse_args(argv)
     t0 = time.time()
-    pack = build(Path(args.cache), Path(args.out), args.operators or None, args.build)
+    banks, why = None, "not asked for (--no-textures)"
+    if not args.no_textures:
+        banks, why = open_banks(args.game, args.oodle, Path(args.cache))
+        if banks is None:
+            print(f"models without colour maps: {why}", flush=True)
+    try:
+        pack = build(Path(args.cache), Path(args.out), args.operators or None, args.build, banks, why)
+    finally:
+        if banks is not None:
+            banks.close()
     print(f"{len(pack['units'])} operators written, {len(pack.get('failed', {}))} failed, "
-          f"{time.time() - t0:.0f} s", flush=True)
+          f"{pack['textures']['read']} colour maps, {time.time() - t0:.0f} s", flush=True)
     return 0 if pack["units"] else 1
+
+
+def open_banks(game: str | None, oodle_path: str | None, cache: Path) -> tuple[textures.Banks | None, str]:
+    """The installation's texture banks, or None and why not."""
+    from ..install import game_folder
+    from . import oodle
+
+    folder = game_folder(game)
+    if folder is None:
+        return None, "the game's folder is not known (--game or HEAT3D_R6_GAME)"
+    try:
+        oodle.load(oodle_path)
+    except oodle.OodleUnavailable:
+        return None, "Oodle is not available (--oodle or HEAT3D_OODLE)"
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        return None, "Pillow is not installed"
+    print("reading the texture banks' tables (kept for the next run) ...", flush=True)
+    return textures.Banks(folder, oodle.decompress, cache / textures.INDEX), ""
 
 
 if __name__ == "__main__":
