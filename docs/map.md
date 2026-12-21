@@ -46,7 +46,7 @@ does not have to guess:
 |---|---|
 | `ground:r6 <Map> @<version>` | every surface facing up: floors, stairs, roofs, the ground outside |
 | `structure:r6 <Map> @<version>` | walls, pillars, furniture, everything else |
-| `ground:` / `structure:r6 <Map> @<version> breakable <id>` | one breakable object: a soft wall, a hatch, a barricade, a table... |
+| `ground:` / `structure:r6 <Map> @<version> breakable <id>` | one breakable object, whole: a soft wall, a hatch, a barricade, a table... |
 | `ground:r6 <Map> @<version> plate` | the wide ground plates that run under and through the buildings (in a sunken room one passes overhead: hide it there) |
 
 `<version>` is the map's *world id*, the number the replays name the map by;

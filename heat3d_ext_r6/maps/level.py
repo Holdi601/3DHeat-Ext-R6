@@ -236,6 +236,41 @@ def invisible(lib: Library, mesh: int, holder: int, cache: dict[int, str | None]
     return cache[holder]
 
 
+def keys(tri: np.ndarray) -> np.ndarray:
+    """[T, 3, 3] triangles -> one row each that is the same for the same three corners (2 mm), in any order and winding."""
+    q = np.round(np.asarray(tri, dtype=np.float64) * 500).astype(np.int64)
+    return np.sort(q @ np.array([1, 1 << 20, 1 << 40]), axis=1)
+
+
+#: How far a fragment may reach past its whole, metres.
+_PAST = 0.02
+
+
+def fragments(shapes: dict[int, tuple[np.ndarray, np.ndarray]]) -> set[int]:
+    """
+    Which of a breakable group's meshes are fragments of another of them.
+
+    A group names the whole object and, beside it, the pieces it breaks into
+    (and the pieces those break into): the game shows the whole until it is
+    struck, then the pieces. All of them drawn at once put a second and third
+    copy, with its broken edges, inside every table and door. A fragment lies
+    within a larger mesh of the group and has faces of it, corner for corner;
+    a book in a shelf lies within it and has none.
+    """
+    rows = []
+    for mesh, (pos, tris) in shapes.items():
+        t = pos[tris]
+        lo, hi = t.reshape(-1, 3).min(0), t.reshape(-1, 3).max(0)
+        rows.append((float(np.prod(hi - lo + _PAST)), len(tris), mesh, lo, hi, {tuple(k) for k in keys(t).tolist()}))
+    rows.sort(key=lambda r: (-r[0], -r[1], r[2]))
+    out = set()
+    for i, (_, _, mesh, lo, hi, faces) in enumerate(rows):
+        # Of the whole, or of a piece of it: a splinter may have no face of the whole left.
+        if any((lo >= r[3] - _PAST).all() and (hi <= r[4] + _PAST).all() and not faces.isdisjoint(r[5]) for r in rows[:i]):
+            out.add(mesh)
+    return out
+
+
 #: Records inside a group that builds its own shape (`sheet`): `..f8 fb, u32 0`, then one of these types.
 _VERTEX = bytes.fromhex("f4c52263")  # u, v: float32
 _LIST = bytes.fromhex("1bce53b2")  # u32 0, u32 count: the drawn triangles, the next `count` triangle records

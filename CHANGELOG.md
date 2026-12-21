@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.1
+
+- A breakable object is built once: the game's record names the whole object and every piece it breaks into, and
+  all of them were in the level on top of each other (on Bank 7,239 of 28,731 breakable pieces: broken edges
+  showing inside tables, doors and panels, faces flickering against their own copies). The pieces are left out
+  (`removed`: `fragment`), as are props two entities place in one spot (`placed twice`) and the second copy of a
+  face written from both sides. Bank: 6.81 -> 5.73 million triangles, nothing visible less.
+
 ## 0.14.0
 
 - The levels are true to the maps. Phantom walls and floors are gone at the source: a mesh's coarser levels of

@@ -168,6 +168,43 @@ def test_what_the_game_never_shows_is_left_out(tmp_path):
     assert info["ground_triangles"] == 3 and info["structure_triangles"] == 2  # as without them
 
 
+def test_a_breakable_object_is_its_whole_not_its_pieces_too():
+    top = [(0.0, 0, 1), (2, 0, 1), (2, 1, 1), (0, 1, 1)]
+    leg = [(0.0, 0, 0), (0.1, 0, 0), (0, 0, 1)]
+    table = (np.array(top + leg, float), np.array([(0, 1, 2), (0, 2, 3), (4, 5, 6)]))
+    half = (np.array(top + [(1.0, 0, 0.9)], float), np.array([(0, 1, 2), (0, 1, 4)]))  # a face of the table and its broken edge
+    splinter = (np.array([(0.0, 0, 1), (2, 0, 1), (1, 0, 0.9)]), np.array([(0, 2, 1)]))  # of the half, not of the table
+    book = (np.array([(0.5, 0.5, 0.5), (0.6, 0.5, 0.5), (0.5, 0.6, 0.6)]), np.array([(0, 1, 2)]))
+    assert level.fragments({1: table, 2: half, 4: book}) == {2}
+    assert level.fragments({1: table, 2: half, 3: splinter}) == {2, 3}
+    assert level.fragments({1: table}) == set()
+
+
+def test_nothing_is_drawn_twice_in_one_place(tmp_path):
+    root = _world(tmp_path)
+    folder = root / "datapc64_pvp04_clubhouse_mod"
+    index = json.loads((folder / "index.json").read_text())
+    move = np.eye(4)
+    move[3, :3] = (-60.0, 90.0, 0.4)
+    both = _mesh(0x500104, [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2), (0, 2, 1), (0, 1, 2)])
+    beside = np.eye(4)
+    beside[3, :3] = (-70.0, 90.0, 0.4)
+    extra = [
+        (0x500306, level.ENTITY, _entity(0x500306, move, 0x500201)),  # the floor again
+        (0x500104, level.MESH, both),
+        (0x500206, level.WRAPPER, _resource(level.WRAPPER, 0x500206, b"\x00" * 9 + struct.pack("<Q", 0x500104))),
+        (0x500307, level.ENTITY, _entity(0x500307, beside, 0x500206)),
+    ]
+    for i, (rid, kind, body) in enumerate(extra):
+        (folder / f"twice{i}.bin").write_bytes(body)
+        index["entries"].append({"entry": f"t{i}", "resources": [{"id": f"{rid:x}", "kind": f"{kind:08x}", "size": len(body), "file": f"twice{i}.bin"}]})
+    (folder / "index.json").write_text(json.dumps(index))
+    info = mapexport.build(level.Library(root), folder, "Clubhouse", tmp_path / "levels", "pvp04_clubhouse")
+    assert info["removed"] == {"placed twice": 1}
+    # The face written from both sides once, and as ground: the side that looks up.
+    assert info["ground_triangles"] == 4 and info["structure_triangles"] == 2
+
+
 def test_a_soft_walls_face_is_its_groups_own_shape():
     def rec(kind: bytes, payload: bytes) -> bytes:
         return b"\x07\x00\xf8\xfb" + bytes(4) + kind + payload

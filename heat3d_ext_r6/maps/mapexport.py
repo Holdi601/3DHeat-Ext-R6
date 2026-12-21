@@ -233,6 +233,24 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                 bounds[p.mesh] = (pos.min(0), pos.max(0))
         except (ValueError, KeyError, OSError):
             meshes[p.mesh] = None
+    # A breakable object is its whole; the pieces it breaks into are not drawn on top of it. Nor is anything twice in
+    # one place (some props are placed by two entities).
+    of_group: dict[int, dict[int, tuple[np.ndarray, np.ndarray]]] = {}
+    for p in placed:
+        if p.group and p.mesh != p.via and meshes.get(p.mesh) is not None:
+            of_group.setdefault(p.via, {})[p.mesh] = meshes[p.mesh]
+    broken = {via: level.fragments(shapes) for via, shapes in of_group.items() if len(shapes) > 1}
+    there: set[tuple] = set()
+    seen = []
+    for p in placed:
+        at = (p.mesh, tuple(np.round(p.matrix.reshape(-1), 3)))
+        why = "fragment" if p.group and p.mesh in broken.get(p.via, ()) else "placed twice" if not p.group and at in there else None
+        if why:
+            removed[why] = removed.get(why, 0) + 1
+            continue
+        there.add(at)
+        seen.append(p)
+    placed = seen
     # The map's middle: where its pieces are placed.
     centre = np.median(np.array([p.matrix[3, :3] for p in placed]), axis=0) if placed else np.zeros(3)
     w = glb.Writer()
@@ -267,7 +285,12 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
             if light:
                 counts["simplified_meshes"] += 1
                 pos, tris = lighter(lib.read(p.mesh), pos, tris)
-            ground = _normals_up(pos, tris, up) >= GROUND
+            facing = _normals_up(pos, tris, up)
+            # A face written from both sides is one face (the viewer draws both): the side that looks up is kept.
+            order = np.argsort(-facing, kind="stable")
+            _, first = np.unique(level.keys(pos[tris[order]]), axis=0, return_index=True)
+            one = np.sort(order[first])
+            tris, ground = tris[one], facing[one] >= GROUND
             acc = w.positions(pos[:, [0, 2, 1]])
             flipped = tris[:, [0, 2, 1]]  # the swap mirrors, so the winding turns
             g = w.mesh(f"{p.mesh:x} ground", acc, flipped[ground]) if ground.any() else None
