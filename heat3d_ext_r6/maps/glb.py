@@ -48,8 +48,13 @@ class Writer:
         self.meshes.append({"name": name, "primitives": [prim]})
         return len(self.meshes) - 1
 
-    def node(self, name: str, mesh: int, matrix: np.ndarray | None = None, extras: dict | None = None) -> int:
-        n: dict = {"name": name, "mesh": mesh}
+    def node(self, name: str, mesh: int | None, matrix: np.ndarray | None = None, extras: dict | None = None,
+             children: list[int] | None = None) -> int:
+        n: dict = {"name": name}
+        if mesh is not None:
+            n["mesh"] = mesh
+        if children:
+            n["children"] = list(children)
         if matrix is not None and not np.allclose(matrix, np.eye(4)):
             # glTF matrices are column-major.
             n["matrix"] = [float(v) for v in np.asarray(matrix, dtype=np.float64).T.reshape(-1)]
@@ -58,11 +63,12 @@ class Writer:
         self.nodes.append(n)
         return len(self.nodes) - 1
 
-    def write(self, path: str | Path, extras: dict | None = None) -> int:
+    def write(self, path: str | Path, extras: dict | None = None, roots: list[int] | None = None) -> int:
+        """`roots`: the scene's top nodes (default: every node, for flat files)."""
         doc = {
             "asset": {"version": "2.0", "generator": "heat3d-r6-maps"},
             "scene": 0,
-            "scenes": [{"nodes": list(range(len(self.nodes)))}],
+            "scenes": [{"nodes": list(range(len(self.nodes))) if roots is None else list(roots)}],
             "nodes": self.nodes,
             "meshes": self.meshes,
             "accessors": self.accessors,

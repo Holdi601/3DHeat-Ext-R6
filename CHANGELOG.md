@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0
+
+- `heat3d-r6-maps models`: the operators' looks as a 3DHeat model pack (`model-pack.json`, one glb per operator
+  with lod0..lod2), read from your own installation: each operator's default body, head and headgear, in the
+  game's bind pose (an A-pose), with the rig's joints from the body's own bones. Measured on a 2026 installation:
+  76 operators (Skopos left out), all with 16 joints.
+
 ## 0.12.0
 
 - Marks on the level say what they are: `markClass` is `bullet hole` where a player fired within 0.7 s before

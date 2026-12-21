@@ -458,6 +458,40 @@ is a header block of 28 bytes and a data block of 20.
 development); `probe` looks inside them. `check` measures how far the players'
 feet are from the floors of a level.
 
+## Operator models
+
+```
+heat3d-r6-maps models --cache <out>/.unpacked --out <folder> [OPERATOR...]
+```
+
+Reads the archives `map` (or `unpack`) unpacked and writes a 3DHeat model
+pack: `model-pack.json` and one `<operator>.glb` per operator (`ash`,
+`capitao`, `nokk`, ...; `domain: person`, `kind: operator`). Each glb's
+`unit` node holds `lod0`..`lod2`, each with the operator's `body`, `head` and
+`headgear`; y up, x forward, z right, metres, standing on y = 0. The look is
+the operator's default: the body most of the operator's uniforms use, the head
+and headgear most of its headgear records use. The models are in the game's
+bind pose, an A-pose (`rig.pose: "apose"`, `armed: false`); `rig.points` are
+the joints from the body's own bones (pelvis, spine, neck, head, hips, knees,
+ankles, shoulders, elbows, wrists; left is the operator's left, -z). Skopos
+(a robot body) is not written.
+
+```
+operator   kind 11a20649; its ability record (d0ec9ccc) holds its working
+           name, a string `4d ce c9 5f, length:u32, text`
+uniform    kind 03590dc3, headgear kind 9095abae: name the operator record
+           and, through 7fe5f877 and prefabs (590e73fb), the skinned models
+wrapper    kind 7dfeb735: bones `dc 1a 32 f8, name hash:u32, 4x4 matrix`
+           (the inverse bind pose), then the mesh
+skinned    kind abeb2dfb with header word 11 non-zero: float32 x, y, z per
+mesh       vertex first, then the other vertex streams, u16 triangles; the
+           levels of detail one after the other, each over the same vertices
+```
+
+The operators share one skeleton: the joints are picked by their bones' name
+hashes. A few models (headgear) are stored with y up and are stood up.
+The models stay on your machine for your personal analysis.
+
 ## Watcher
 
 The Watcher (3DHeat-Watcher) can later call this tool for new MatchReplay
