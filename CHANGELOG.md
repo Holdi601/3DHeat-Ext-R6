@@ -18,6 +18,8 @@
   textured too: projected flat along the face at the density their colour map has on the meshes that do have them
   (the median of its texels a metre), or the level's median density for a map used nowhere else (`sheet_uv` and
   `sheet_uv_fallback` in the `.json`); a face whose material has no colour map takes its mean colour. A
+  breakable window's pane (a face of its own, like the soft walls') is glass by its material, as a mesh's are: it
+  was drawn opaque in its colour map's plain white stand-in. A
   lighter prop's windows stay glass (they were drawn in the glass's mean colour, white).
   `--texture-size` (default 512) and `--no-textures` (untextured, as before). A level file is about twice as large.
 - Two-layer materials (concrete with mud, plaster with grime) draw their second layer where their vertices say: each

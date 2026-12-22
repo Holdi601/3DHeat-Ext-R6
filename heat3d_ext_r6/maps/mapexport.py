@@ -346,9 +346,13 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                 if found is None:
                     raise ValueError("group without a shape")
                 pos, tris = found
+                named = [v for _, v in level.refs(lib.read(p.mesh), lib.ids_of(level.MATERIAL))]
+                if named and level.glass_material(lib, named[0]):
+                    # A pane: a breakable window's face, drawn as glass whatever its colour map is.
+                    glass_slots[p.mesh] = frozenset({0})
+                    panes[p.mesh] = level.keys(pos[tris])
                 if paint is not None:
                     # Its one material: the face has no texture coordinates, it gets them below (`level.planar_uv`).
-                    named = [v for _, v in level.refs(lib.read(p.mesh), lib.ids_of(level.MATERIAL))]
                     if named:
                         sheet_of[p.mesh] = named[0]
             else:

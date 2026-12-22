@@ -351,12 +351,14 @@ def materials_of(lib: Library, mesh: int, holder: int) -> list[int]:
     return []
 
 
+def glass_material(lib: Library, material: int) -> bool:
+    """Whether a material is drawn as glass (`GLASS_SHADERS`)."""
+    return material >= BUILT_IN and any(v in GLASS_SHADERS for _, v in refs(lib.read(material), lib.ids_of(SHADER)))
+
+
 def glass(lib: Library, mesh: int, holder: int) -> frozenset[int]:
     """The slots of a mesh drawn as glass (`GLASS_SHADERS`)."""
-    return frozenset(
-        k for k, m in enumerate(materials_of(lib, mesh, holder))
-        if m >= BUILT_IN and any(v in GLASS_SHADERS for _, v in refs(lib.read(m), lib.ids_of(SHADER)))
-    )
+    return frozenset(k for k, m in enumerate(materials_of(lib, mesh, holder)) if glass_material(lib, m))
 
 
 def invisible(lib: Library, mesh: int, holder: int, cache: dict[int, str | None]) -> str | None:

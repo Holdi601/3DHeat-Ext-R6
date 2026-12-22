@@ -328,6 +328,32 @@ def test_a_soft_wall_takes_its_texture_at_the_density_it_has_elsewhere(tmp_path)
         assert np.corrcoef(up, uv[:, 1])[0, 1] < -0.99 or np.ptp(uv[:, 1]) == np.ptp(UV, axis=0)[1]
 
 
+def test_a_windows_pane_is_glass(tmp_path):
+    from test_level import _face
+
+    # A breakable window's face (a group that is its own shape) with a glass material, whose colour map is a plain
+    # white stand-in: drawn see-through, with paint or without, never as a white or grey sheet.
+    clear = next(iter(level.GLASS_SHADERS))
+    root = tmp_path / "unpacked"
+    pane, window = 0x500405, 0x50020B
+    _write(root / "datapc64_merged_bnk_mesh", "datapc64_merged_bnk_mesh.forge", [])
+    _write(root / "datapc64_pvp04_clubhouse_mod", "datapc64_pvp04_clubhouse_mod.forge", [
+        (WORLD_ID, level.WORLD, _resource(level.WORLD, WORLD_ID, b"\x00" * 16)),
+        (window, level.GROUP, _resource(level.GROUP, window, _face(0.0) + struct.pack("<Q", pane))),
+        (0x500301, level.ENTITY, _entity(0x500301, window)),
+        (pane, level.MATERIAL, _resource(level.MATERIAL, pane, b"\x00" * 12 + struct.pack("<Q", clear))),
+        (clear, level.SHADER, _resource(level.SHADER, clear, b"\x00" * 12)),
+    ])
+    lib = level.Library(root, kinds=mapexport.LEVEL_KINDS)
+    for paint, out in ((_Paint({pane}), "textured"), (None, "plain")):
+        info = mapexport.build(lib, root / "datapc64_pvp04_clubhouse_mod", "Clubhouse", tmp_path / out,
+                               "pvp04_clubhouse", paint=paint)
+        doc, _ = glb.read(tmp_path / out / "r6_Clubhouse.glb")
+        prims = [p for m in doc["meshes"] for p in m["primitives"]]
+        assert info["glass_triangles"] == 2
+        assert prims and all(doc["materials"][p["material"]]["alphaMode"] == "BLEND" for p in prims)
+
+
 def test_planar_coordinates_of_a_floor_and_a_wall():
     square = np.array([(0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0)], float)
     tris = np.array([(0, 1, 2), (0, 2, 3)])
