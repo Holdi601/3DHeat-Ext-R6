@@ -324,6 +324,8 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     looks: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     # With `paint`: a soft wall's or floor's face's material.
     sheet_of: dict[int, int] = {}
+    # A mesh's material slots drawn as glass (`level.glass`).
+    glass_slots: dict[int, frozenset[int]] = {}
     for p in placed:
         if p.mesh in meshes:
             continue
@@ -347,6 +349,7 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                     looks[p.mesh] = (of, uv)
                 clear = level.glass(lib, p.mesh, p.via)
                 if clear:
+                    glass_slots[p.mesh] = clear
                     of = level.decode_mesh(lib.read(p.mesh), slots=clear)[1]
                     if len(of):
                         panes[p.mesh] = level.keys(pos[of])
@@ -485,6 +488,9 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
             tris, ground = tris[one], facing[one] >= GROUND
             sl = sl[one] if sl is not None and len(sl) == len(order) else None
             see = level.among(level.keys(pos[tris]), panes[p.mesh]) if p.mesh in panes else np.zeros(len(tris), bool)
+            if sl is not None and p.mesh in glass_slots:
+                # By the slot too: a lighter shape's panes are not the finest shape's faces.
+                see |= np.isin(sl, np.fromiter(glass_slots[p.mesh], np.int32))
             ground &= ~see
             solid = ~ground & ~see
             g = _surface(w, f"{p.mesh:x} ground", acc, uvacc, tris, sl, ground, paint, list(mats))

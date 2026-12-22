@@ -192,10 +192,10 @@ def test_entity_draws_its_own_material_in_place_of_the_models(tmp_path):
     assert [m["name"] for m in doc["materials"]] == [f"{drawn:x}"]
 
 
-def _detailed_prop(tmp_path, cut: bool):
+def _detailed_prop(tmp_path, cut: bool, glass: bool = False):
     """A level with one prop of more than PROP_TRIANGLES triangles (a 30 x 30 grid of 0.1 m squares), drawn with one
     textured material, a cut-out or not."""
-    root = tmp_path / ("cut" if cut else "solid") / "unpacked"
+    root = tmp_path / ("glass" if glass else "cut" if cut else "solid") / "unpacked"
     leaves = 0x500401
     k = 31
     pts = [(x * 0.1, y * 0.1, 0.0) for y in range(k) for x in range(k)]
@@ -216,7 +216,10 @@ def _detailed_prop(tmp_path, cut: bool):
         (WORLD_ID, level.WORLD, _resource(level.WORLD, WORLD_ID, b"\x00" * 16)),
         (0x500201, level.WRAPPER, wrapper),
         (0x500301, level.ENTITY, entity),
-        (leaves, level.MATERIAL, _resource(level.MATERIAL, leaves, b"\x00" * 12)),
+        (leaves, level.MATERIAL, _resource(level.MATERIAL, leaves, b"\x00" * 12
+                                           + (struct.pack("<Q", next(iter(level.GLASS_SHADERS))) if glass else b""))),
+        *([(next(iter(level.GLASS_SHADERS)), level.SHADER,
+            _resource(level.SHADER, next(iter(level.GLASS_SHADERS)), b"\x00" * 12))] if glass else []),
     ])
     lib = level.Library(root, kinds=mapexport.LEVEL_KINDS)
     out = root.parent / "levels"
@@ -264,3 +267,11 @@ def test_a_soft_wall_is_drawn_in_its_materials_colour(tmp_path):
     assert info["ground_triangles"] + info["structure_triangles"] > 0
     # Not left untextured (the viewer's white): its material's mean colour.
     assert prims and all(doc["materials"][p["material"]]["name"] == f"{plaster:x} mean" for p in prims)
+
+
+def test_a_simplified_window_stays_glass(tmp_path):
+    # A lighter shape's panes are not the finest shape's faces: known by their material, not drawn in its mean colour.
+    info, doc = _detailed_prop(tmp_path, cut=False, glass=True)
+    prims = [p for m in doc["meshes"] for p in m["primitives"]]
+    assert info["simplified_meshes"] == 1 and info["glass_triangles"] > 0
+    assert prims and all(doc["materials"][p["material"]]["alphaMode"] == "BLEND" for p in prims)

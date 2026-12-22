@@ -15,7 +15,8 @@
   lighting are not rebuilt. A detailed prop is drawn lighter in the game's own coarser level with its texture, else
   simplified in its main material's mean colour; a cut-out prop (leaves, debris) is never simplified into a solid
   sheet. Decals (cracks, stains, rust and grime streaks, dirt strewn on floors) are cut out at half their alpha
-  rather than drawn as their whole rectangle. Soft walls' and floors' faces take their material's mean colour.
+  rather than drawn as their whole rectangle. Soft walls' and floors' faces take their material's mean colour. A
+  lighter prop's windows stay glass (they were drawn in the glass's mean colour, white).
   `--texture-size` (default 512) and `--no-textures` (untextured, as before). A level file is about twice as large.
 - Small props with 36- and 40-byte vertices (float positions) are read right: they were kilometres across and left
   out as too far away, now they stand where they are, textured.
