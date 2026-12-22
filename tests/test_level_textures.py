@@ -17,7 +17,8 @@ def _resource(kind: int, rid: int, payload: bytes) -> bytes:
     return struct.pack("<HH", 4, 2) + b"meta" + struct.pack("<I", len(body)) + body
 
 
-def _mesh(rid: int, points, uv, lods_slots: list[tuple[list[tuple[int, int, int]], int]], scale: int = 8) -> bytes:
+def _mesh(rid: int, points, uv, lods_slots: list[tuple[list[tuple[int, int, int]], int]], scale: int = 8,
+          alpha=None) -> bytes:
     """
     A clustered mesh in the 24-byte layout: int16 positions, three 4-byte streams, then the texture coordinates as
     half floats; one level of detail, a submesh per (triangles, material slot).
@@ -25,7 +26,10 @@ def _mesh(rid: int, points, uv, lods_slots: list[tuple[list[tuple[int, int, int]
     n = len(points)
     q = np.round(np.array(points) * 32768 / scale).astype(np.int16)
     verts = np.c_[q, np.full(n, scale, np.int16)].astype("<i2").tobytes()
-    verts += b"\x11" * (n * 12) + np.asarray(uv, "<f2").tobytes()
+    colour = np.full((n, 4), 0x11, np.uint8)
+    if alpha is not None:
+        colour[:, 3] = alpha  # the vertex colour's alpha: its share of a two-layer material's first layer
+    verts += b"\x11" * (n * 8) + colour.tobytes() + np.asarray(uv, "<f2").tobytes()
     index, table, at = b"", b"", 0
     for tris, slot in lods_slots:
         clusters = -(-len(tris) // level.CLUSTER)
@@ -105,6 +109,11 @@ class _Paint:
 
     def cut(self, material):
         return material in self.cuts
+
+    def blends(self, material):
+        return material in self.layered
+
+    layered: set[int] = set()
 
     def material(self, w, material):
         if material not in self._made:
@@ -275,3 +284,67 @@ def test_a_simplified_window_stays_glass(tmp_path):
     prims = [p for m in doc["meshes"] for p in m["primitives"]]
     assert info["simplified_meshes"] == 1 and info["glass_triangles"] > 0
     assert prims and all(doc["materials"][p["material"]]["alphaMode"] == "BLEND" for p in prims)
+
+
+class _LayeredPaint(_Paint):
+    """`_Paint` whose materials in `layered` mix a second layer, as `LevelPaint.material` writes them."""
+
+    def __init__(self, textured, layered):
+        super().__init__(textured)
+        self.layered = layered
+
+    def material(self, w, material):
+        got = material in self._made
+        m = super().material(w, material)
+        if not got and m is not None and material in self.layered:
+            first = w.materials[m]["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+            w.materials[m]["extras"] = {"layers": [
+                {"slot": 0, "uv": levelpaint.SAME_UV, "texture": first},
+                {"slot": 1, "uv": levelpaint.SAME_UV, "texture": w.image(b"second", "image/jpeg")}]}
+        return m
+
+
+def test_a_two_layer_floor_mixes_its_layers_by_the_vertices_weights(tmp_path):
+    # A floor 4 m long whose vertices go from all first layer (grey concrete) to all second (brown mud).
+    alpha = [255, 0, 0, 255]  # QUAD: x = 0 at corners 0 and 3, x = 2 at 1 and 2
+    body = _mesh(0x500101, QUAD, UV, [([(0, 1, 2), (0, 2, 3)], 0)], alpha=alpha)
+    assert level.layer_weights(body).tolist() == alpha
+    root = tmp_path / "unpacked"
+    floor = 0x500401
+    _write(root / "datapc64_merged_bnk_mesh", "datapc64_merged_bnk_mesh.forge", [(0x500101, level.MESH, body)])
+    wrapper = _resource(level.WRAPPER, 0x500201, struct.pack("<QIQ", 0x500101, 1, floor))
+    entity = _resource(level.ENTITY, 0x500301, struct.pack("<I", level.ENTITY) + np.eye(4).astype("<f4").tobytes()
+                       + b"\x01\x02" + b"\xf8\xfb" + struct.pack("<Q", 0x500201))
+    _write(root / "datapc64_pvp04_clubhouse_mod", "datapc64_pvp04_clubhouse_mod.forge", [
+        (WORLD_ID, level.WORLD, _resource(level.WORLD, WORLD_ID, b"\x00" * 16)),
+        (0x500201, level.WRAPPER, wrapper),
+        (0x500301, level.ENTITY, entity),
+        (floor, level.MATERIAL, _resource(level.MATERIAL, floor, b"\x00" * 12)),
+    ])
+    lib = level.Library(root, kinds=mapexport.LEVEL_KINDS)
+    mapexport.build(lib, root / "datapc64_pvp04_clubhouse_mod", "Clubhouse", tmp_path / "levels", "pvp04_clubhouse",
+                    paint=_LayeredPaint({floor}, {floor}))
+    doc, blob = glb.read(tmp_path / "levels" / "r6_Clubhouse.glb")
+    prims = [p for m in doc["meshes"] for p in m["primitives"]]
+    assert prims and all("_LAYER_WEIGHTS" in p["attributes"] for p in prims)
+    layers = doc["materials"][prims[0]["material"]]["extras"]["layers"]
+    assert [l["slot"] for l in layers] == [0, 1] and layers[0]["texture"] != layers[1]["texture"]
+    acc = doc["accessors"][prims[0]["attributes"]["_LAYER_WEIGHTS"]]
+    assert acc["type"] == "VEC4" and acc["componentType"] == 5121 and acc["normalized"]
+    # The colour the viewer draws at each corner: grey where the first layer is, brown where the second is, and
+    # between them a gradient along the floor.
+    pos = glb.accessor(doc, blob, prims[0]["attributes"]["POSITION"])
+    wts = glb.accessor(doc, blob, prims[0]["attributes"]["_LAYER_WEIGHTS"]).astype(float) / 255
+    grey, brown = np.array([0.5, 0.5, 0.5]), np.array([0.4, 0.25, 0.1])
+    colour = wts[:, :1] * grey + wts[:, 1:2] * brown
+    along = np.linspace(0, 1, 5)
+    x = pos[:, 0] / pos[:, 0].max()
+    line = np.array([np.interp(along, x[np.argsort(x)], colour[np.argsort(x), k]) for k in range(3)]).T
+    assert np.allclose(line[0], grey) and np.allclose(line[-1], brown)
+    assert (np.diff(line[:, 1]) < 0).all()  # green falls steadily from grey to brown: a gradient
+    # A material without a second layer gets no weights.
+    plain = _Paint({floor})
+    mapexport.build(lib, root / "datapc64_pvp04_clubhouse_mod", "Clubhouse", tmp_path / "plain", "pvp04_clubhouse",
+                    paint=plain)
+    doc2, _ = glb.read(tmp_path / "plain" / "r6_Clubhouse.glb")
+    assert all("_LAYER_WEIGHTS" not in p["attributes"] for m in doc2["meshes"] for p in m["primitives"])

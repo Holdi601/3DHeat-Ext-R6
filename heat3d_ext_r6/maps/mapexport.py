@@ -249,16 +249,18 @@ def write_kinds(w: glb.Writer, lib: level.Library, label: str, instanced: dict[i
 
 
 def _surface(w: glb.Writer, name: str, acc: int, uvacc: int | None, tris: np.ndarray, slots: np.ndarray | None,
-             which: np.ndarray, paint: "levelpaint.LevelPaint | None", mats: list[int]) -> int | None:
+             which: np.ndarray, paint: "levelpaint.LevelPaint | None", mats: list[int],
+             weights: int | None = None) -> int | None:
     """The mesh of a shape's `which` triangles: with `paint` and slots, drawn with their materials' colour maps
-    (texture coordinates `uvacc`) or, without coordinates, in the main material's mean colour; else untextured."""
+    (texture coordinates `uvacc`; a two-layer material's with its vertices' layer weights `weights`) or, without
+    coordinates, in the main material's mean colour; else untextured."""
     if not which.any():
         return None
     if paint is None or slots is None or not mats:
         return w.mesh(name, acc, tris[which])
     if uvacc is None:
         return w.mesh(name, acc, tris[which], levelpaint.plain_colour(paint, w, slots[which], mats))
-    return w.mesh_slots(name, acc, uvacc, levelpaint.pieces(paint, w, tris[which], slots[which], mats))
+    return w.mesh_slots(name, acc, uvacc, levelpaint.pieces(paint, w, tris[which], slots[which], mats), weights)
 
 
 def shape_of(extent) -> str:
@@ -322,6 +324,10 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     panes: dict[int, np.ndarray] = {}
     # With `paint`: a mesh's triangles' material slots and its texture coordinates.
     looks: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    # With `paint`: each vertex's share of a two-layer material's first layer, where any vertex shows the second.
+    weights: dict[int, np.ndarray] = {}
+    # A shape's layer weights in the file (`glb.Writer.layer_weights`), made where a material of it mixes layers.
+    shape_weights: dict[tuple, int | None] = {}
     # With `paint`: a soft wall's or floor's face's material.
     sheet_of: dict[int, int] = {}
     # A mesh's material slots drawn as glass (`level.glass`).
@@ -347,6 +353,9 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                 uv = level.texcoords(body) if paint is not None else None
                 if uv is not None:
                     looks[p.mesh] = (of, uv)
+                    wt = level.layer_weights(body)
+                    if wt is not None and (wt != 255).any():
+                        weights[p.mesh] = wt
                 clear = level.glass(lib, p.mesh, p.via)
                 if clear:
                     glass_slots[p.mesh] = clear
@@ -478,8 +487,13 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                 used, tris = np.unique(tris, return_inverse=True)
                 pos, tris = pos[used], tris.reshape(-1, 3)
                 shapes[shape] = (w.positions(glb.viewer(pos)), pos, tris,
-                                 w.texcoords(uv[used]) if uv is not None else None, sl)
-            acc, pos, tris, uvacc, sl = shapes[shape]
+                                 w.texcoords(uv[used]) if uv is not None else None, sl, used if uv is not None else None)
+            acc, pos, tris, uvacc, sl, used = shapes[shape]
+            wacc = None
+            if used is not None and p.mesh in weights and paint is not None and any(paint.blends(x) for x in set(mats)):
+                if shape not in shape_weights:
+                    shape_weights[shape] = w.layer_weights(weights[p.mesh][used])
+                wacc = shape_weights[shape]
             facing = _normals_up(pos, tris, up)
             # A face written from both sides is one face (the viewer draws both): the side that looks up is kept.
             order = np.argsort(-facing, kind="stable")
@@ -493,8 +507,8 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                 see |= np.isin(sl, np.fromiter(glass_slots[p.mesh], np.int32))
             ground &= ~see
             solid = ~ground & ~see
-            g = _surface(w, f"{p.mesh:x} ground", acc, uvacc, tris, sl, ground, paint, list(mats))
-            s = _surface(w, f"{p.mesh:x} structure", acc, uvacc, tris, sl, solid, paint, list(mats))
+            g = _surface(w, f"{p.mesh:x} ground", acc, uvacc, tris, sl, ground, paint, list(mats), wacc)
+            s = _surface(w, f"{p.mesh:x} structure", acc, uvacc, tris, sl, solid, paint, list(mats), wacc)
             c = w.mesh(f"{p.mesh:x} glass", acc, tris[see], w.glass()) if see.any() else None
             variants[key] = (g, s, c)
             variants[key + ("n",)] = (int(ground.sum()), int(solid.sum()), int(see.sum()))

@@ -257,6 +257,25 @@ def texcoords(body: bytes) -> np.ndarray | None:
     return uv
 
 
+#: Where the 24-byte layout keeps each vertex's colour (RGBA, one byte each): its alpha is how much of a two-layer
+#: material's first layer the vertex shows (255: all of it; 0: all of the second).
+COLOUR_AFTER = 16
+
+
+def layer_weights(body: bytes) -> np.ndarray | None:
+    """Each vertex's share of a two-layer material's first layer (uint8 [V], 255 all of it); None for another vertex
+    layout."""
+    kind, _, at = head(body)
+    if kind != MESH:
+        return None
+    w = struct.unpack_from("<24I", body, at + 12)
+    stride, vbytes = w[7], w[8]
+    if stride != 24 or not vbytes or vbytes % stride:
+        return None
+    n = vbytes // stride
+    return np.frombuffer(body, np.uint8, count=n * 4, offset=at + 108 + n * COLOUR_AFTER)[3::4].copy()
+
+
 def matrix_of(body: bytes) -> np.ndarray | None:
     """An entity's world matrix (4x4, row-vector form: p' = [p, 1] @ M), or None."""
     kind, _, at = head(body)

@@ -107,9 +107,20 @@ class Writer:
         self.materials.append(m)
         return len(self.materials) - 1
 
+    def layer_weights(self, first: np.ndarray) -> int:
+        """The vertices' layer weights (`_LAYER_WEIGHTS`: VEC4, normalised bytes, a share of up to four layers adding
+        up to 255) for two layers, from each vertex's share of the first (uint8)."""
+        a = np.asarray(first, np.uint8)
+        quad = np.zeros((len(a), 4), np.uint8)
+        quad[:, 0], quad[:, 1] = a, 255 - a
+        acc = self._add(np.ascontiguousarray(quad), 34962, "VEC4", 5121)
+        self.accessors[acc]["normalized"] = True
+        return acc
+
     def mesh_slots(self, name: str, positions: int, texcoords: int | None,
-                   parts: list[tuple[np.ndarray, int | None]]) -> int:
-        """A mesh of one primitive per (triangles, material) over shared positions and texture coordinates."""
+                   parts: list[tuple[np.ndarray, int | None]], weights: int | None = None) -> int:
+        """A mesh of one primitive per (triangles, material) over shared positions and texture coordinates; the
+        layer weights (`weights`) on the primitives whose material mixes layers (`extras.layers`)."""
         small = self.accessors[positions]["count"] < 65535
         prims = []
         for triangles, material in parts:
@@ -117,6 +128,8 @@ class Writer:
             attrs = {"POSITION": positions}
             if texcoords is not None:
                 attrs["TEXCOORD_0"] = texcoords
+                if weights is not None and material is not None and "layers" in self.materials[material].get("extras", {}):
+                    attrs["_LAYER_WEIGHTS"] = weights
             prim = {"attributes": attrs, "indices": self._add(tris, 34963, "SCALAR", 5123 if small else 5125)}
             if material is not None:
                 prim["material"] = material
@@ -239,7 +252,7 @@ def read(path: str | Path) -> tuple[dict, bytes]:
 def accessor(doc: dict, blob: bytes, index: int) -> np.ndarray:
     a = doc["accessors"][index]
     view = doc["bufferViews"][a["bufferView"]]
-    kind = {5125: np.uint32, 5126: np.float32, 5123: np.uint16}[a["componentType"]]
+    kind = {5125: np.uint32, 5126: np.float32, 5123: np.uint16, 5121: np.uint8}[a["componentType"]]
     width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[a["type"]]
     arr = np.frombuffer(blob, kind, count=a["count"] * width, offset=view.get("byteOffset", 0) + a.get("byteOffset", 0))
     return arr.reshape(a["count"], width) if width > 1 else arr

@@ -18,6 +18,9 @@
   rather than drawn as their whole rectangle. Soft walls' and floors' faces take their material's mean colour. A
   lighter prop's windows stay glass (they were drawn in the glass's mean colour, white).
   `--texture-size` (default 512) and `--no-textures` (untextured, as before). A level file is about twice as large.
+- Two-layer materials (concrete with mud, plaster with grime) draw their second layer where their vertices say: each
+  vertex's share is written as `_LAYER_WEIGHTS` with the material's two layers in `extras.layers`, which 3DHeat mixes
+  per pixel. Single-layer materials are drawn as the game's greyscale maps are, without a tint.
 - Small props with 36- and 40-byte vertices (float positions) are read right: they were kilometres across and left
   out as too far away, now they stand where they are, textured.
 - Glass keeps its own material in a level that has others (it took the first material of the file).

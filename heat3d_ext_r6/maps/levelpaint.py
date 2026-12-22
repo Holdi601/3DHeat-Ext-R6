@@ -38,6 +38,12 @@ OUTLINE_GREYS = 0.12
 #: alpha is how much of the decal is there, however soft, so it outlines them at one half (glTF MASK, 0.5). Drawn
 #: whole, a decal is the plain rectangle round it.
 DECAL_SHADERS = frozenset({0x3F79ACC4, 0x15552754DC, 0x157BF45621})
+#: The two-layer shader: a second colour map (its own block of colour, normal and mask maps) laid over the first by
+#: each vertex's weight (`level.layer_weights`). The viewer mixes them per pixel (glTF `extras.layers` with the
+#: primitive's `_LAYER_WEIGHTS`).
+TWO_LAYER_SHADERS = frozenset({0x8B5CCB684})
+#: The layer's texture coordinates are the mesh's own: u' = u, v' = v.
+SAME_UV = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
 
 
 def cut_out(fmt: int, alpha: np.ndarray, decal: bool = False) -> bool:
@@ -108,6 +114,39 @@ class LevelPaint:
             px = px[..., :3]
         return px, px.shape[-1] == 4
 
+    def _second(self, material: int) -> int | None:
+        """A two-layer material's second colour map (a descriptor): the next colour map after the first that is not
+        a plain-white stand-in (an empty layer's); None for any other material."""
+        if self._painter.shader(material) not in TWO_LAYER_SHADERS:
+            return None
+        body = self.lib.read(material)
+        _, _, at = level.head(body)
+        colours = []
+        for _, stub in level.refs(body, self.lib.ids_of(textures.STUB), at + 12):
+            sb = self.lib.read(stub)
+            d = textures.stub_target(sb)
+            if textures.stub_use(sb) == textures.COLOUR and self.lib.kind(d) == textures.DESCRIPTOR:
+                colours.append(d)
+        for d in colours[1:]:
+            px = self._descriptor_pixels(d)
+            if px is not None and not (px[..., :3].min() >= 250):
+                return d
+        return None
+
+    def _descriptor_pixels(self, descriptor: int) -> np.ndarray | None:
+        key = ("d", descriptor)
+        if key not in self._encoded:  # type: ignore[comparison-overlap]
+            try:
+                d = textures.describe(descriptor, self.lib.read(descriptor), self._known)
+                self._encoded[key] = textures.colour_map(d, self.banks, self.size, False)  # type: ignore[index]
+            except (textures.TextureError, ValueError, KeyError, OSError, struct.error):
+                self._encoded[key] = None  # type: ignore[index]
+        return self._encoded[key]  # type: ignore[index]
+
+    def blends(self, material: int) -> bool:
+        """Whether a material draws a second layer by its vertices' weights."""
+        return material >= level.BUILT_IN and self._encode(material) is not None and self._second(material) is not None
+
     def cut(self, material: int) -> bool:
         """Whether a material's colour map is a cut-out (its alpha outlines what is there)."""
         got = self._encode(material) if material >= level.BUILT_IN else None
@@ -120,8 +159,18 @@ class LevelPaint:
             got = self._encode(material)
             if got is not None:
                 data, mime, cutout, _ = got
-                self._made[material] = w.textured(f"{material:x}", w.image(data, mime), cutout)
+                first = w.image(data, mime)
+                self._made[material] = w.textured(f"{material:x}", first, cutout)
                 self.textured += 1
+                second = self._second(material) if not cutout else None
+                if second is not None:
+                    from PIL import Image
+
+                    buf = BytesIO()
+                    Image.fromarray(self._descriptor_pixels(second)[..., :3]).save(buf, "JPEG", quality=QUALITY)
+                    w.materials[self._made[material]]["extras"] = {"layers": [
+                        {"slot": 0, "uv": SAME_UV, "texture": first},
+                        {"slot": 1, "uv": SAME_UV, "texture": w.image(buf.getvalue(), "image/jpeg")}]}
         return self._made[material]
 
     def mean(self, w: glb.Writer, material: int) -> tuple[float, float, float] | None:
