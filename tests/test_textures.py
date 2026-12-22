@@ -384,3 +384,23 @@ def test_slots_with_their_own_vertex_ranges():
     static = bytearray(body)
     struct.pack_into("<I", static, len(body) - len(struct.pack("<24I", *words) + vb + ib + table) + 40, 0)
     assert not models.skinned(bytes(static))
+
+
+def test_flat_hair_takes_the_colour_of_the_hair_cards(tmp_path):
+    """Another cut-out of the part (lashes, a strap) named first gave Thorn's hair a flat grey."""
+    root, game = _cache_and_game(tmp_path)
+    lib = level.Library(root, kinds=models.KINDS)
+    banks = textures.Banks(game, _no_oodle, None)
+    paint = models.Painter(lib, banks)
+    paint.image(MAT_CARDS)
+    paint.mean[MAT_SKIN] = (0.5, 0.5, 0.5)  # a grey cut-out that is no hair card, before the cards in the part
+    pts = np.array(BOX_PTS, dtype=np.float32)
+    tris = np.array(SIDES[:6], dtype=np.uint32).reshape(-1, 3)
+    part = models.Part(mesh=1, wrapper=2, lods=[(pts, tris)], top=1.0, height=1.0,
+                       slots=[np.array([0, 0, 1, 1, 2, 2])], uvs=[np.array(BOX_UV, dtype=np.float32)],
+                       materials=[MAT_SKIN, MAT_HAIR_SHARED, MAT_CARDS])
+    w = glb.Writer()
+    models._part_mesh(w, "head", part, 0, paint, {})
+    flat = next(m for m in w.materials if m["name"] == "hair")
+    assert np.allclose(flat["pbrMetallicRoughness"]["baseColorFactor"][:3], paint.mean[MAT_CARDS], atol=1e-3)
+    banks.close()

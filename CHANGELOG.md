@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.4
+
+- The flat hair under the strands takes the colour of the part's hair cards. It took the first cut-out of the part,
+  which on Thorn and Flores was a grey one (lashes, a strap), so their hair was drawn flat grey.
+
 ## 0.17.3
 
 - Every operator is named as the replays name it: by the replay operator id its ability record holds, the working

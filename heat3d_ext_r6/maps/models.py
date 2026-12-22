@@ -561,7 +561,7 @@ def dyed(rgba: np.ndarray, colours: list[np.ndarray | None], mask: np.ndarray | 
 
 #: The hair shader. A hair material of a look names a colour map, a normal map and masks; the one every look
 #: shares names no masks, and its first map is a sheet of eye and flow maps, not a colour: it is drawn in the
-#: colour of the part's hair (the mean of its cut-out strands).
+#: colour of the part's hair (the mean of its hair cards' strands).
 HAIR_SHADER = 0x3051C028
 #: The shaders of hair cards (the hair shader and the strands of some looks): the alpha of their colour map is the
 #: outline of the strands, never where a dye goes. Drawn whole, the light gaps between the strands showed as specks.
@@ -691,7 +691,9 @@ def _part_mesh(w: glb.Writer, part: str, p: Part, k: int, paint: Painter | None,
     slots = p.slots[lod]
     pieces = []
     images = {m: paint.image(m) for m in p.materials}
-    hair = next((paint.mean[m] for m in p.materials if m in paint.mean), HAIR)
+    # The flat hair takes the colour of the part's hair cards; another cut-out (lashes, a strap) only without them.
+    means = [m for m in p.materials if m in paint.mean]
+    hair = paint.mean[next((m for m in means if paint.shader(m) in HAIR_CARDS), means[0])] if means else HAIR
     for slot in np.unique(slots).tolist():
         mat = p.materials[slot] if slot < len(p.materials) else None
         img = images.get(mat)
