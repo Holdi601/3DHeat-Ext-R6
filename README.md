@@ -465,6 +465,18 @@ reader gives a mark's `surface`, and the map version by the same world id.
   breakables keep their exact geometry.
 - The `.json`: the map, its world id and archive, counts, and every breakable
   with its id, bounds and a rough shape (`wall`, `floor`, `object`).
+- Textured (since 0.20.0): every surface is drawn with its material's colour
+  map, by the mesh's own texture coordinates, repeating where a texture runs
+  along a wall. The colour maps are read from the game's texture banks where
+  they are installed (the same as the operator models': `--game` and Oodle),
+  at most 512 pixels (`--texture-size`), JPEG, or PNG where the alpha cuts the
+  surface out (ivy, leaf cards, fences, leaves strewn on a roof). Where a
+  placed object names its own material in place of its model's (the models'
+  "override me" stand-ins), its own is drawn. Only a material's first colour
+  map is used: the game's blended layers and its lighting are not rebuilt, so
+  a surface shows its base colour. A simplified prop is drawn in its main
+  material's mean colour. `--no-textures` writes the levels untextured, as
+  before; the `.json` says how many materials were textured (`textures`).
 
 ### Oodle
 

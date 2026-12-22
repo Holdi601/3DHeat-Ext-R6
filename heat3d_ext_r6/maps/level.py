@@ -178,6 +178,14 @@ def decode_mesh(body: bytes, lod: int = 0, slots: frozenset[int] | set[int] | No
     `slots`: only the triangles drawn with these materials, by their place among
     the mesh's (`materials_of`).
     """
+    pos, tris, _ = decode_mesh_slots(body, lod, slots)
+    return pos, tris
+
+
+def decode_mesh_slots(body: bytes, lod: int = 0,
+                      slots: frozenset[int] | set[int] | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """`decode_mesh`, with each triangle's material slot (its place among the mesh's `materials_of`; 0 for a mesh
+    without a submesh table)."""
     kind, _, at = head(body)
     if kind != MESH:
         raise ValueError(f"not a mesh ({kind:#x})")
@@ -190,6 +198,7 @@ def decode_mesh(body: bytes, lod: int = 0, slots: frozenset[int] | set[int] | No
     q = np.frombuffer(body, "<i2", count=count * 4, offset=buf).reshape(count, 4).astype(np.float32)
     pos = q[:, :3] * (q[:, 3:4] / 32768.0)
     idx = np.frombuffer(body, "<u2", count=ibytes // 2, offset=buf + vbytes)
+    slot = np.zeros(len(idx), np.int32)
     table = lod_table(body)
     if table is not None:
         per = w[19]
@@ -197,17 +206,47 @@ def decode_mesh(body: bytes, lod: int = 0, slots: frozenset[int] | set[int] | No
         lo = int(level_rows[0, 3]) * CLUSTER * 3
         hi = int(level_rows[-1, 3] + level_rows[-1, 4]) * CLUSTER * 3
         idx = idx[lo:hi]
+        slot = np.zeros(len(idx), np.int32)
+        for r in level_rows:
+            slot[int(r[3]) * CLUSTER * 3 - lo:int(r[3] + r[4]) * CLUSTER * 3 - lo] = int(r[5])
         if slots is not None:
-            idx = np.concatenate([idx[:0], *(idx[a:b] for r in level_rows if int(r[5]) in slots
-                                             for a, b in [(int(r[3]) * CLUSTER * 3 - lo, int(r[3] + r[4]) * CLUSTER * 3 - lo)])])
+            keep = np.isin(slot, np.fromiter(slots, np.int32, len(slots)))
+            idx, slot = idx[keep], slot[keep]
     elif slots is not None and 0 not in slots:
-        idx = idx[:0]
-    tris = idx[: len(idx) // 3 * 3].reshape(-1, 3).astype(np.int32)
-    keep = (tris[:, 0] != tris[:, 1]) & (tris[:, 1] != tris[:, 2]) & (tris[:, 0] != tris[:, 2]) & (tris.max(1) < count)
-    tris = tris[keep]
+        idx, slot = idx[:0], slot[:0]
+    n = len(idx) // 3 * 3
+    tris = idx[:n].reshape(-1, 3).astype(np.int32)
+    of = slot[:n:3]
+    keep = (tris[:, 0] != tris[:, 1]) & (tris[:, 1] != tris[:, 2]) & (tris[:, 0] != tris[:, 2]) & (tris.max(1, initial=0) < count)
+    tris, of = tris[keep], of[keep]
     # The padding repeats triangles: keep each once, in order.
     _, first = np.unique(np.sort(tris, axis=1), axis=0, return_index=True)
-    return pos, tris[np.sort(first)]
+    first = np.sort(first)
+    return pos, tris[first], of[first]
+
+
+#: A level mesh's texture coordinates, in the 24-byte vertex layout: after the positions (8 bytes a vertex) three
+#: streams of four bytes a vertex, then the coordinates, two half floats a vertex. Found on the installed maps: over
+#: these the texture's size on a mesh's faces is steady (as a texture's is), over the other streams it is not. They
+#: run past 0..1 where a texture repeats along a wall.
+UV_STRIDE = 24
+UV_AFTER = 20
+
+
+def texcoords(body: bytes) -> np.ndarray | None:
+    """Each vertex's texture coordinates (float32 [V, 2]); None for another vertex layout or implausible values."""
+    kind, _, at = head(body)
+    if kind != MESH:
+        return None
+    w = struct.unpack_from("<24I", body, at + 12)
+    stride, vbytes = w[7], w[8]
+    if stride != UV_STRIDE or not vbytes or vbytes % stride:
+        return None
+    n = vbytes // stride
+    uv = np.frombuffer(body, "<f2", count=n * 2, offset=at + 108 + n * UV_AFTER).reshape(n, 2).astype(np.float32)
+    if not np.isfinite(uv).all() or np.abs(uv).max() > 4096:
+        return None
+    return uv
 
 
 def matrix_of(body: bytes) -> np.ndarray | None:
@@ -552,6 +591,27 @@ class Placed:
     via: int  # the wrapper or group that named the mesh
     group: bool  # through a breakable group
     matrix: np.ndarray = field(repr=False)
+    #: The materials the entity draws in place of its models' own (`OVERRIDE`): own -> drawn.
+    swap: dict[int, int] = field(default_factory=dict, repr=False)
+
+
+#: In an entity: a material it draws in place of its model's own, `ac 6c f8 73, own:u64, drawn:u64` (the operators'
+#: looks use the same record). A model's own material is then often a stand-in the game never shows: "OVERRIDE ME"
+#: lettering in magenta or red.
+OVERRIDE = bytes.fromhex("ac6cf873")
+
+
+def swaps(body: bytes, materials: np.ndarray) -> dict[int, int]:
+    """An entity's material overrides (`OVERRIDE`), where both are materials (`materials`: their ids, sorted)."""
+    out: dict[int, int] = {}
+    p = body.find(OVERRIDE)
+    while p != -1 and p + 20 <= len(body):
+        own, drawn = struct.unpack_from("<QQ", body, p + 4)
+        if len(materials) and all(materials[min(np.searchsorted(materials, np.uint64(v)), len(materials) - 1)] == v
+                                  for v in (own, drawn)):
+            out.setdefault(own, drawn)
+        p = body.find(OVERRIDE, p + 4)
+    return out
 
 
 def placements(lib: Library, map_folder: str | Path) -> list[Placed]:
@@ -560,6 +620,7 @@ def placements(lib: Library, map_folder: str | Path) -> list[Placed]:
     doc = json.loads((folder / "index.json").read_text(encoding="utf-8"))
     holders = lib.ids_of(WRAPPER, GROUP)
     meshes = lib.ids_of(MESH)
+    materials = lib.ids_of(MATERIAL)
     mesh_of: dict[int, list[int]] = {}
     out: list[Placed] = []
     for e in doc["entries"]:
@@ -571,6 +632,7 @@ def placements(lib: Library, map_folder: str | Path) -> list[Placed]:
             if m is None:
                 continue
             eid = int(r["id"], 16)
+            swap = swaps(body, materials)
             for _, h in dict.fromkeys(refs(body, holders, 80)):
                 if h not in mesh_of:
                     hb = lib.read(h)
@@ -578,7 +640,7 @@ def placements(lib: Library, map_folder: str | Path) -> list[Placed]:
                     if not mesh_of[h] and lib.kind(h) == GROUP and _VERTEX in hb:
                         mesh_of[h] = [h]  # the group is its own shape
                 for mid in mesh_of[h]:
-                    out.append(Placed(eid, mid, h, lib.kind(h) == GROUP, m))
+                    out.append(Placed(eid, mid, h, lib.kind(h) == GROUP, m, swap))
     # One entity naming the same holder twice places it once.
     seen, unique = set(), []
     for p in out:

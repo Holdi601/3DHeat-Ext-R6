@@ -27,6 +27,8 @@ mesh banks and the shared archives into a cache folder on your machine
 - the map's world id (the replays' `worldid`, which changes when a map is
   reworked) in every part name after `@`, so the viewer offers the level for
   replays of the same version of the map;
+- the surfaces textured with their materials' colour maps from the game's
+  texture banks (`--no-textures`: untextured, as before 0.20.0);
 - the .json: the map, the archive it came from, counts, and the breakables
   with their ids and bounds.
 
@@ -51,7 +53,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import __version__
-from . import glb, level
+from . import glb, level, levelpaint, textures
 
 #: Archive name (`datapc64_<this>...forge`) -> the map's name as the replays give it (game.MAPS).
 ARCHIVE_MAPS = {
@@ -82,6 +84,8 @@ ARCHIVE_MAPS = {
     "pvp28_stadiumbeta": "Stadium Bravo",
     "pvp29_privatecasino": "Private Casino",
 }
+#: What a level is built from: the meshes and their placements, their materials and the textures those name.
+LEVEL_KINDS = (level.MESH, level.WRAPPER, level.GROUP, level.MATERIAL, level.TEXTURE, level.SHADER, textures.DESCRIPTOR)
 #: Props simplified (`detail="props"`): more triangles than this and smaller than PROP_SIZE across.
 PROP_TRIANGLES = 1500
 PROP_SIZE = 15.0
@@ -243,6 +247,19 @@ def write_kinds(w: glb.Writer, lib: level.Library, label: str, instanced: dict[i
     return out
 
 
+def _surface(w: glb.Writer, name: str, acc: int, uvacc: int | None, tris: np.ndarray, slots: np.ndarray | None,
+             which: np.ndarray, paint: "levelpaint.LevelPaint | None", mats: list[int]) -> int | None:
+    """The mesh of a shape's `which` triangles: with `paint` and slots, drawn with their materials' colour maps
+    (texture coordinates `uvacc`) or, without coordinates, in the main material's mean colour; else untextured."""
+    if not which.any():
+        return None
+    if paint is None or slots is None or not mats:
+        return w.mesh(name, acc, tris[which])
+    if uvacc is None:
+        return w.mesh(name, acc, tris[which], levelpaint.plain_colour(paint, w, slots[which], mats))
+    return w.mesh_slots(name, acc, uvacc, levelpaint.pieces(paint, w, tris[which], slots[which], mats))
+
+
 def shape_of(extent) -> str:
     """What a breakable object's bounds look like: a wall, a floor or hatch, or an object (furniture, glass...)."""
     across, thin, high = max(extent[0], extent[1]), min(extent[0], extent[1]), extent[2]
@@ -264,7 +281,7 @@ def world_of(folder: str | Path) -> int | None:
 
 
 def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, archive_key: str,
-          detail: str = DEFAULT_DETAIL) -> dict:
+          detail: str = DEFAULT_DETAIL, paint: "levelpaint.LevelPaint | None" = None) -> dict:
     """
     One map's level: `<out>/r6_<Map>.glb` and `.json`; returns the summary.
 
@@ -276,6 +293,10 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     writes the props (`instanced_prop`) as instanced kinds in every level of
     detail the game has for them (`kinds`): the viewer draws each copy in the
     level its distance asks for, the finest everywhere at Level detail: Full.
+
+    `paint` (`levelpaint.LevelPaint`): the surfaces drawn with their materials' colour maps, by the meshes' own
+    texture coordinates; a simplified prop takes its main material's mean colour. Without it the level is
+    untextured, as before.
     """
     folder = Path(folder)
     out = Path(out)
@@ -298,6 +319,8 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     bounds: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     # A mesh's panes of glass, as faces to know them by again (`level.keys`).
     panes: dict[int, np.ndarray] = {}
+    # With `paint`: a mesh's triangles' material slots and its texture coordinates.
+    looks: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     for p in placed:
         if p.mesh in meshes:
             continue
@@ -309,7 +332,11 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                     raise ValueError("group without a shape")
                 pos, tris = found
             else:
-                pos, tris = level.decode_mesh(lib.read(p.mesh))
+                body = lib.read(p.mesh)
+                pos, tris, of = level.decode_mesh_slots(body)
+                uv = level.texcoords(body) if paint is not None else None
+                if uv is not None:
+                    looks[p.mesh] = (of, uv)
                 clear = level.glass(lib, p.mesh, p.via)
                 if clear:
                     of = level.decode_mesh(lib.read(p.mesh), slots=clear)[1]
@@ -363,6 +390,9 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
         if m is None:
             counts["skipped_broken"] += 1
             continue
+        of = looks[p.mesh][0] if p.mesh in looks else None
+        # The entity's own materials where it names them in place of the model's (`level.swaps`).
+        mats = tuple(p.swap.get(x, x) for x in level.materials_of(lib, p.mesh, p.via)) if of is not None else ()
         lo, hi = bounds[p.mesh]
         corners = np.array([[x, y, z, 1.0] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]) @ p.matrix
         wlo, whi = corners[:, :3].min(0), corners[:, :3].max(0)
@@ -384,6 +414,7 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
             if cut.any():
                 removed["rock in the building"] = removed.get("rock in the building", 0) + 1
                 m = (m[0], m[1][~cut])
+                of = of[~cut] if of is not None else None
                 if cut.all():
                     continue
             else:
@@ -393,6 +424,7 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
             if cut.any():
                 removed["dressing on a soft wall"] = removed.get("dressing on a soft wall", 0) + 1
                 m = (m[0], m[1][~cut])
+                of = of[~cut] if of is not None else None
                 if cut.all():
                     continue
             else:
@@ -403,30 +435,37 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
             counts["triangles_before_simplifying"] += len(m[1])
             counts["placements"] += 1
             continue
-        key = (p.mesh, tuple(np.round(up, 3)), light and cut is None, *(() if cut is None else (p.entity,)))
+        key = (p.mesh, tuple(np.round(up, 3)), light and cut is None, *(() if cut is None else (p.entity,)), mats)
         if key not in variants:
-            shape = (key[0], *key[2:])
+            shape = (key[0], *key[2:-1])
             if shape not in shapes:
                 pos, tris = m
+                uv = looks[p.mesh][1] if of is not None else None
+                sl = of
                 if light and cut is None:
                     counts["simplified_meshes"] += 1
                     pos, tris = lighter(lib.read(p.mesh), pos, tris)
+                    # The simplified shape keeps no texture coordinates: drawn in its main material's colour.
+                    uv = None
+                    sl = np.full(len(tris), int(np.bincount(of).argmax()), np.int32) if of is not None and len(of) else None
                 # A mesh's levels of detail share one pool of corners: only those of the level drawn go in.
                 used, tris = np.unique(tris, return_inverse=True)
                 pos, tris = pos[used], tris.reshape(-1, 3)
-                shapes[shape] = (w.positions(glb.viewer(pos)), pos, tris)
-            acc, pos, tris = shapes[shape]
+                shapes[shape] = (w.positions(glb.viewer(pos)), pos, tris,
+                                 w.texcoords(uv[used]) if uv is not None else None, sl)
+            acc, pos, tris, uvacc, sl = shapes[shape]
             facing = _normals_up(pos, tris, up)
             # A face written from both sides is one face (the viewer draws both): the side that looks up is kept.
             order = np.argsort(-facing, kind="stable")
             _, first = np.unique(level.keys(pos[tris[order]]), axis=0, return_index=True)
             one = np.sort(order[first])
             tris, ground = tris[one], facing[one] >= GROUND
+            sl = sl[one] if sl is not None and len(sl) == len(order) else None
             see = level.among(level.keys(pos[tris]), panes[p.mesh]) if p.mesh in panes else np.zeros(len(tris), bool)
             ground &= ~see
             solid = ~ground & ~see
-            g = w.mesh(f"{p.mesh:x} ground", acc, tris[ground]) if ground.any() else None
-            s = w.mesh(f"{p.mesh:x} structure", acc, tris[solid]) if solid.any() else None
+            g = _surface(w, f"{p.mesh:x} ground", acc, uvacc, tris, sl, ground, paint, list(mats))
+            s = _surface(w, f"{p.mesh:x} structure", acc, uvacc, tris, sl, solid, paint, list(mats))
             c = w.mesh(f"{p.mesh:x} glass", acc, tris[see], w.glass()) if see.any() else None
             variants[key] = (g, s, c)
             variants[key + ("n",)] = (int(ground.sum()), int(solid.sum()), int(see.sum()))
@@ -475,6 +514,7 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
         "parts": {"ground": f"ground:r6 {name} @{world}", "structure": f"structure:r6 {name} @{world}",
                   "breakable": f"ground:|structure:r6 {name} @{world} breakable <entity>"},
         **counts, "removed": removed, "sheets": sum(b["sheet"] for b in breakables.values()), "unique_meshes": len({k[0] for k in variants}), "detail": detail,
+        "textures": {"materials": paint.textured, "size": paint.size, "unread": len(paint.failed)} if paint else None,
         "breakables": sorted(breakables.values(), key=lambda b: int(b["entity"])),
     }
     size = w.write(out / f"{stem}.glb", extras={"heat3d": {"game": "r6siege", "map": name, "world_id": world,
@@ -526,6 +566,10 @@ def main(argv: list[str]) -> int:
                          "level its distance asks for (drawn solid by the viewer for now); full: every mesh exact, "
                          "melted in")
     ap.add_argument("--full", action="store_true", help="the same as --detail full")
+    ap.add_argument("--no-textures", action="store_true",
+                    help="untextured levels (as before 0.20.0): no colour maps read from the texture banks")
+    ap.add_argument("--texture-size", type=int, default=levelpaint.SIZE,
+                    help=f"largest side of a level's colour maps (default {levelpaint.SIZE})")
     args = ap.parse_args(argv)
 
     if args.unpacked:
@@ -581,8 +625,17 @@ def main(argv: list[str]) -> int:
     if not todo:
         print("no map archives to build (name them, or --all)", file=sys.stderr)
         return 2
-    lib = level.Library(unpacked)
+    lib = level.Library(unpacked, kinds=LEVEL_KINDS)
     _log(out, f"{len(todo)} maps; {len(lib.where):,} mesh resources known")
+    paint = None
+    if not args.no_textures:
+        from . import models
+
+        banks, why = models.open_banks(args.game, args.oodle, unpacked)
+        if banks is None:
+            _log(out, f"levels untextured: {why}")
+        else:
+            paint = levelpaint.LevelPaint(lib, banks, args.texture_size)
     built = failed = 0
     for name, key, d in todo:
         target = out / f"{file_stem(name)}.glb"
@@ -590,7 +643,8 @@ def main(argv: list[str]) -> int:
             _log(out, f"have  {name}")
             continue
         try:
-            info = build(lib, d, name, out, key, detail="full" if args.full else args.detail)
+            info = build(lib, d, name, out, key, detail="full" if args.full else args.detail,
+                         paint=paint.fresh() if paint else None)
             built += 1
             _log(out, f"built {name}: {info['placements']:,} placements, {info['ground_triangles']:,} ground and "
                       f"{info['structure_triangles']:,} structure triangles, {info['breakable_parts']} breakables, "

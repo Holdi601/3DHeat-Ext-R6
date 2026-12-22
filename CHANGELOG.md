@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.20.0
+
+- Levels are textured: every surface is drawn with its material's colour map from the game's texture banks (read where
+  they are installed, as the operator models' are), by the mesh's own texture coordinates, repeating along walls. Ivy,
+  leaf cards, fences and leaves strewn on roofs are cut out by their alpha; an alpha that is a blend mask or a height
+  is left out. Where a placed object names its own material in place of its model's, its own is drawn (the models'
+  "override me" stand-ins no longer show). Only a material's first colour map is used: blended layers and the game's
+  lighting are not rebuilt. Simplified props take their main material's mean colour. `--texture-size` (default 512)
+  and `--no-textures` (untextured, as before). A level file is about twice as large.
+- Glass keeps its own material in a level that has others (it took the first material of the file).
+
 ## 0.19.0
 
 - The world is the right way round: tables, levels and bomb sites were written in mirror image, so writing on the walls read

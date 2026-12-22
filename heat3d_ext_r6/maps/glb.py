@@ -39,6 +39,7 @@ class Writer:
         self.materials: list[dict] = []
         self.images: list[dict] = []
         self.textures: list[dict] = []
+        self._glass: int | None = None
 
     def _add(self, array: np.ndarray, target: int | None, kind: str, component: int, bounds: bool = False) -> int:
         while len(self.blob) % 4:
@@ -125,10 +126,12 @@ class Writer:
 
     def glass(self) -> int:
         """The see-through material: the viewer draws its parts last and lets what is behind them show."""
-        if not self.materials:
+        # Its own material however many others the level has (once only the first, while it was the only one).
+        if self._glass is None:
             self.materials.append({"name": "glass", "alphaMode": "BLEND", "doubleSided": True,
                                    "pbrMetallicRoughness": {"baseColorFactor": [0.75, 0.85, 0.9, 0.35], "metallicFactor": 0.0, "roughnessFactor": 0.1}})
-        return 0
+            self._glass = len(self.materials) - 1
+        return self._glass
 
     def mesh(self, name: str, positions: int, triangles: np.ndarray, material: int | None = None) -> int:
         """A mesh over an existing position accessor; returns its index."""

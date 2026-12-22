@@ -80,7 +80,8 @@ for your personal analysis: do not share or redistribute them.
 ```text
 usage: heat3d-r6-maps map [-h] [--all] [--out OUT] [--oodle OODLE] [--game GAME]
                           [--cache CACHE] [--unpacked UNPACKED] [--force] [--list]
-                          [--detail {props,instanced,full}] [--full]
+                          [--detail {props,instanced,full}] [--full] [--no-textures]
+                          [--texture-size TEXTURE_SIZE]
                           [maps ...]
 
 heat3d-r6-maps map: your own Siege installation's maps as 3D levels for the
@@ -96,8 +97,10 @@ mesh banks and the shared archives into a cache folder on your machine
 (`--cache`, resumable), and writes per map `r6_<Map>.glb` and `r6_<Map>.json`:
 
 - every placed mesh of the map, in the replays' frame (metres; the .glb holds
-  (x, z, -y), the way the viewer draws the replay tables), so the players'
-  tracks stand on the floors;
+  (x, z, -y), the way the viewer draws the replay tables, and says so with the
+  mark `"frame": "right-handed"`; levels from before 0.19.0 held (x, z, y), in
+  mirror image, and the viewer turns those itself), so the players' tracks
+  stand on the floors;
 - parts named for the viewer: `ground:r6 <Map>` (surfaces facing up: floors,
   stairs, roofs, terrain) and `structure:r6 <Map>` (walls and everything
   else); breakable objects (barricades, wooden walls, furniture, glass...)
@@ -109,6 +112,8 @@ mesh banks and the shared archives into a cache folder on your machine
 - the map's world id (the replays' `worldid`, which changes when a map is
   reworked) in every part name after `@`, so the viewer offers the level for
   replays of the same version of the map;
+- the surfaces textured with their materials' colour maps from the game's
+  texture banks (`--no-textures`: untextured, as before 0.20.0);
 - the .json: the map, the archive it came from, counts, and the breakables
   with their ids and bounds.
 
@@ -141,6 +146,10 @@ options:
                         the level its distance asks for (drawn solid by the viewer for
                         now); full: every mesh exact, melted in
   --full                the same as --detail full
+  --no-textures         untextured levels (as before 0.20.0): no colour maps read from
+                        the texture banks
+  --texture-size TEXTURE_SIZE
+                        largest side of a level's colour maps (default 512)
 ```
 
 ## `heat3d-r6-maps unpack`
@@ -228,6 +237,6 @@ Part names of the synthetic test level (`<Map>` Clubhouse, made-up ids):
 
 ### `r6_<Map>.json`
 
-Top-level keys: `game`, `map`, `world_id`, `archive`, `converter`, `frame`, `parts`, `placements`, `skipped_far`, `skipped_broken`, `ground_triangles`, `structure_triangles`, `breakable_parts`, `simplified_meshes`, `triangles_before_simplifying`, `plates`, `glass_triangles`, `removed`, `sheets`, `unique_meshes`, `detail`, `breakables`, `bytes`, `seconds`.
+Top-level keys: `game`, `map`, `world_id`, `archive`, `converter`, `frame`, `coordinates`, `parts`, `placements`, `skipped_far`, `skipped_broken`, `ground_triangles`, `structure_triangles`, `breakable_parts`, `simplified_meshes`, `triangles_before_simplifying`, `plates`, `glass_triangles`, `removed`, `sheets`, `unique_meshes`, `detail`, `textures`, `breakables`, `bytes`, `seconds`.
 
 Each breakable: `entity`, `group`, `pieces`, `min`, `max`, `sheet`, `matrix`, `shape`.
