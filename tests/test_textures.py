@@ -161,7 +161,7 @@ def test_submesh_table_and_texture_coordinates():
                            [(0, SIDES[:6]), (1, [])]],        # a level that leaves a slot out
                           nslots=2)
     table = models.submeshes(body)
-    assert table == [[(0, 64, 1), (64, 64, 0)], [(128, 64, 0)]]
+    assert table == [[(0, 64, 1, 0), (64, 64, 0, 0)], [(128, 64, 0, 0)]]
     pos, lods, slots = models.decode_skinned_slots(body)
     assert [len(t) for t in lods] == [12, 6]  # the padding left out
     assert slots[0].tolist() == [1] * 4 + [0] * 8 and slots[1].tolist() == [0] * 6
@@ -357,3 +357,30 @@ def test_glass_and_films_are_see_through(tmp_path):
     assert mats[2]["pbrMetallicRoughness"]["baseColorFactor"] == [*models.GLASS[:3], models.GLASS[3]]
     assert not any(m["name"] == "untextured" for m in mats)  # no grey sheet over a face
     banks.close()
+
+
+def test_slots_with_their_own_vertex_ranges():
+    """
+    A body with more vertices than 16-bit indices reach (Skopos' shells): each slot has its own vertex range, its
+    indices counted from the range's first vertex, the level's triangle count left 0; only the bone weights stream
+    is named (header word 10), not the one after it. It is a skinned body all the same.
+    """
+    pts = np.r_[BOX_PTS, BOX_PTS + (0, 0, 0.1)]  # slot 0 over vertices 0-7, slot 1 over 8-15
+    uv = np.r_[BOX_UV, BOX_UV]
+    n, stride = len(pts), 36
+    vb = np.asarray(pts, "<f4").tobytes() + bytes(n * 12) + np.asarray(uv, "<f2").tobytes() + bytes(n * 8)
+    tris = SIDES[:6] + [(0, 0, 0)] * 58 + SIDES[6:] + [(0, 0, 0)] * 58  # both counted from their own first vertex
+    ib = np.array(tris, dtype="<u2").tobytes()
+    words = [models.MESH, 0, 0, 0, 0, 0, 2, stride, len(vb), len(ib), n * 12, 0] + [0] * 7 + [2] + [0] * 4
+    records = [(3, 0, 8, 0, 1, 0, 0, 0, 0), (3, 8, 8, 1, 1, 1, 0, 0, 0)]
+    table = bytes(64) + b"".join(struct.pack("<9I", *r) for r in records) + bytes(40)
+    body = _resource(models.MESH, BODY, struct.pack("<24I", *words) + vb + ib + table)
+    assert models.skinned(body)
+    assert models.submeshes(body) == [[(0, 64, 0, 0), (64, 64, 1, 8)]]
+    pos, lods, slots = models.decode_skinned_slots(body)
+    assert len(lods) == 1 and lods[0].tolist() == [list(t) for t in SIDES[:6]] + [[a + 8, b + 8, c + 8] for a, b, c in SIDES[6:]]
+    assert slots[0].tolist() == [0] * 6 + [1] * 6
+    # A static mesh (no weights stream) is not a body.
+    static = bytearray(body)
+    struct.pack_into("<I", static, len(body) - len(struct.pack("<24I", *words) + vb + ib + table) + 40, 0)
+    assert not models.skinned(bytes(static))

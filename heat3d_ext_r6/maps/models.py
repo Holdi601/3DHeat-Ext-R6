@@ -13,9 +13,9 @@ name in lower case (`ash`, `capitao`, ...), `domain: person`,
 
 What the archives hold, worked out here from the installed game's files:
 
-    operator      kind 11a20649 (the replays' operator ids are these records'
-                  ids); its ability record (kind d0ec9ccc) carries its working
-                  name ("!!THERMITE")
+    operator      kind 11a20649; its ability record (kind d0ec9ccc) holds
+                  the replays' id of the operator (u64) and, for most, its
+                  working name ("!!THERMITE")
     uniform       kind 03590dc3, headgear kind 9095abae: a look an operator can
                   wear; each names its operator record and, through a link
                   (7fe5f877) and prefabs (590e73fb), the skinned models
@@ -23,7 +23,8 @@ What the archives hold, worked out here from the installed game's files:
     wrapper       a skinned model: bone records `dc 1a 32 f8, hash:u32,
                   4x4 matrix` (the inverse bind pose, row-vector form), then
                   the mesh and its materials by id
-    skinned mesh  kind abeb2dfb with a skin stream (header word 11 non-zero):
+    skinned mesh  kind abeb2dfb with a skin stream (header word 10 or 11
+                  non-zero):
                   positions float32 x, y, z first, one after the other, then
                   the other vertex streams; triangles u16 after the vertex
                   bytes, the levels of detail one after the other (each starts
@@ -57,7 +58,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import __version__
+from .. import __version__, game
 from . import glb, level, textures
 
 OPERATOR, ABILITY = 0x11A20649, 0xD0EC9CCC
@@ -133,13 +134,31 @@ def _refs(lib: level.Library, rid: int, *kinds: int) -> list[int]:
     return [v for _, v in level.refs(body, lib.ids_of(*kinds), at + 12) if v != rid]
 
 
+#: The replays' operator ids as they stand in the ability records (u64, little-endian) -> the replays' names.
+_REPLAY_IDS = {struct.pack("<Q", i): n for i, n in game.OPERATORS.items()}
+
+
+def replay_name(ability: bytes) -> str | None:
+    """The replays' name of the operator whose ability record this is: the one replay operator id it holds."""
+    found = {n for p, n in _REPLAY_IDS.items() if p in ability}
+    return found.pop() if len(found) == 1 else None
+
+
 def operators(lib: level.Library) -> dict[int, str]:
-    """Operator record -> its name (from its ability record's working name; records without one are left out)."""
+    """
+    Operator record -> its name: the replays' name for the operator id its ability record holds, so that a
+    replay's operator finds its model; else the ability record's working name. Records with neither are left out
+    (Thorn's ability record names no working name, only its id).
+    """
     out = {}
     for o in lib.ids_of(OPERATOR).tolist():
         ab = _refs(lib, o, ABILITY)
-        nm = names(lib.read(ab[0])) if ab else []
-        if nm and re.fullmatch(r"!*[A-Z][A-Z ]+", nm[0].strip()):
+        body = lib.read(ab[0]) if ab else b""
+        nm = names(body)
+        by_id = replay_name(body)
+        if by_id:
+            out[o] = by_id
+        elif nm and re.fullmatch(r"!*[A-Z][A-Z ]+", nm[0].strip()):
             out[o] = display(nm[0])
     return out
 
@@ -175,8 +194,11 @@ def models_of(lib: level.Library, record: int, depth: int = 5) -> list[tuple[int
 
 
 def skinned(body: bytes) -> bool:
+    """A skinned mesh: it names a stream of bone weights (word 10) or the stream after it (word 11); some bodies
+    (Skopos' shells) carry the weights only."""
     kind, _, at = level.head(body)
-    return kind == MESH and struct.unpack_from("<I", body, at + 12 + 44)[0] != 0
+    w10, w11 = struct.unpack_from("<2I", body, at + 12 + 40)
+    return kind == MESH and (w10 != 0 or w11 != 0)
 
 
 def decode_skinned(body: bytes) -> tuple[np.ndarray, list[np.ndarray]]:
@@ -202,31 +224,36 @@ def decode_skinned_slots(body: bytes) -> tuple[np.ndarray, list[np.ndarray], lis
     triangles left out; without one the levels are guessed (`split_lods`) and the slots unknown.
     """
     buf, n, _stride, vbytes, ibytes, _ = _layout(body)
-    pos = np.frombuffer(body, "<f4", count=n * 3, offset=buf).reshape(n, 3).astype(np.float64)
+    with np.errstate(invalid="ignore", over="ignore"):  # a mesh that is no skinned body may hold anything here
+        pos = np.frombuffer(body, "<f4", count=n * 3, offset=buf).reshape(n, 3).astype(np.float64)
     idx = np.frombuffer(body, "<u2", count=ibytes // 2, offset=buf + vbytes)
     tris = idx[: len(idx) // 3 * 3].reshape(-1, 3).astype(np.int64)
     if not np.isfinite(pos).all() or (len(tris) and tris.max() >= n):
         raise ValueError("skinned mesh does not decode")
     table = submeshes(body)
+    if table is not None and any(c and int(tris[a:a + c].max()) + base >= n for lv in table for a, c, _, base in lv):
+        raise ValueError("skinned mesh does not decode")
     if table is None:
         return pos, split_lods(tris), None
     lods, slots = [], []
     for level_ in table:
-        t = np.concatenate([tris[a:a + c] for a, c, _ in level_])
-        s = np.concatenate([np.full(c, k, dtype=np.int64) for _, c, k in level_])
+        t = np.concatenate([tris[a:a + c] + base for a, c, _, base in level_])
+        s = np.concatenate([np.full(c, k, dtype=np.int64) for _, c, k, _ in level_])
         keep = (t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])
         lods.append(t[keep])
         slots.append(s[keep])
     return pos, lods, slots
 
 
-def submeshes(body: bytes) -> list[list[tuple[int, int, int]]] | None:
+def submeshes(body: bytes) -> list[list[tuple[int, int, int, int]]] | None:
     """
     A skinned mesh's submesh table: per level of detail its submeshes as (first triangle, triangles, material
-    slot). The table stands after the index bytes: per level and slot nine u32s, `(_, 0, vertices, first cluster,
-    clusters, slot, the level's triangles, 0, 0)`, the clusters (`CLUSTER` triangles each, the last of a submesh
-    padded) running on from 0 to the end of the index bytes; a slot a level leaves out has none. None where no
-    such table is found.
+    slot, first vertex). The table stands after the index bytes: per level and slot nine u32s, `(_, first vertex,
+    vertices, first cluster, clusters, slot, the level's triangles, 0, 0)`, the clusters (`CLUSTER` triangles
+    each, the last of a submesh padded) running on from 0 to the end of the index bytes; a slot a level leaves
+    out has none. Most meshes share one vertex range (first vertex 0); a mesh with more vertices than its 16-bit
+    indices reach (Skopos' shells) gives each slot its own range, its indices counted from the range's first
+    vertex, and leaves the level's triangles 0. None where no such table is found.
     """
     buf, n, _stride, vbytes, ibytes, nslots = _layout(body)
     total = ibytes // 6
@@ -249,14 +276,15 @@ def submeshes(body: bytes) -> list[list[tuple[int, int, int]]] | None:
     return None
 
 
-def _read_table(u: np.ndarray, at: int, n: int, clusters: int, nslots: int) -> list[list[tuple[int, int, int]]] | None:
-    levels: list[list[tuple[int, int, int]]] = []
+def _read_table(u: np.ndarray, at: int, n: int, clusters: int,
+                nslots: int) -> list[list[tuple[int, int, int, int]]] | None:
+    levels: list[list[tuple[int, int, int, int]]] = []
     nxt, seen, prev_total = 0, set(), None
     while nxt < clusters:
         if at + 9 > len(u):
             return None
         r = u[at:at + 9].tolist()
-        if r[1] or r[7] or r[8] or r[3] != nxt or r[5] >= nslots or not 0 < r[2] <= n:
+        if r[7] or r[8] or r[3] != nxt or r[5] >= nslots or not 0 < r[2] <= n or r[1] + r[2] > n:
             return None
         # A level's submeshes share its triangle count and each slot once (in any order).
         if prev_total is None or r[5] in seen or r[6] != prev_total:
@@ -264,7 +292,7 @@ def _read_table(u: np.ndarray, at: int, n: int, clusters: int, nslots: int) -> l
             seen = set()
         seen.add(r[5])
         if r[4]:  # a slot a level leaves out has no clusters
-            levels[-1].append((r[3] * CLUSTER, r[4] * CLUSTER, r[5]))
+            levels[-1].append((r[3] * CLUSTER, r[4] * CLUSTER, r[5], r[1]))
         nxt, prev_total = r[3] + r[4], r[6]
         at += 9
     return levels if nxt == clusters else None

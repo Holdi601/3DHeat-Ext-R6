@@ -7,6 +7,7 @@ import struct
 
 import numpy as np
 
+from heat3d_ext_r6 import game
 from heat3d_ext_r6.maps import glb, models
 
 OP, ABILITY, UNIFORM, HEADGEAR = 0x5E00000010, 0x5E00000011, 0x5E00000012, 0x5E00000013
@@ -66,14 +67,15 @@ BONES = {0xDED10611: (0, 0, 1.0), 0x1630ABF4: (0, 0, 1.22), 0x2D4660A8: (-0.02, 
          0x75F94D30: (0.49, 0.15, 1.14), 0x12345678: (0.5, 0.2, 1.1)}
 
 
-def _cache(tmp_path):
+def _cache(tmp_path, ability: bytes | None = None):
     root = tmp_path / "unpacked"
     name = b"!!PANACHE"
+    if ability is None:
+        ability = b"\x4d\xce\xc9\x5f" + struct.pack("<I", len(name)) + name
     body_pts = np.r_[_box((-0.3, -0.15, 0.0), (0.3, 0.15, 0.9), n_extra=2), _box((-0.3, -0.15, 0.9), (0.3, 0.15, 1.5))]
     resources = [
         (OP, models.OPERATOR, _resource(models.OPERATOR, OP, _ids(ABILITY))),
-        (ABILITY, models.ABILITY, _resource(models.ABILITY, ABILITY,
-                                            b"\x4d\xce\xc9\x5f" + struct.pack("<I", len(name)) + name)),
+        (ABILITY, models.ABILITY, _resource(models.ABILITY, ABILITY, ability)),
         (UNIFORM, models.UNIFORM, _resource(models.UNIFORM, UNIFORM, _ids(LINK, OP))),
         (HEADGEAR, models.HEADGEAR, _resource(models.HEADGEAR, HEADGEAR, _ids(LINK2, OP))),
         (LINK, models.LINK, _resource(models.LINK, LINK, _ids(PREFAB))),
@@ -149,3 +151,15 @@ def test_pack(tmp_path):
     assert np.isclose(p[:, 1].max(), 1.86)  # stood up: y is up in the pack
     on_disk = json.loads((out / "model-pack.json").read_text(encoding="utf-8"))
     assert on_disk["units"]["sens"]["sha256"] == u["sha256"]
+
+
+def test_operator_named_by_the_replays_id(tmp_path):
+    """An ability record without a working name (Thorn's) still names its operator: by the replay id it holds."""
+    thorn = next(i for i, n in game.OPERATORS.items() if n == "Thorn")
+    pack = models.build(_cache(tmp_path, ability=b"\x00" * 12 + struct.pack("<Q", thorn) + b"\x00" * 8), tmp_path / "p")
+    assert list(pack["units"]) == ["thorn"] and pack["units"]["thorn"]["name"] == "Thorn"
+    # The replays' name wins over the working name, so a replay's operator always finds its model.
+    sens = next(i for i, n in game.OPERATORS.items() if n == "Sens")
+    assert models.replay_name(b"\x09\x00\x00\x00!!PANACHE" + struct.pack("<Q", sens)) == "Sens"
+    # Two different operators' ids in one record say nothing.
+    assert models.replay_name(struct.pack("<QQ", thorn, sens)) is None and models.replay_name(b"") is None

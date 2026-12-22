@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.3
+
+- Every operator is named as the replays name it: by the replay operator id its ability record holds, the working
+  name only where there is none. Thorn's ability record has no working name, so Thorn was left out and drawn as a
+  box figure in replays.
+- Skopos is written. Its body gives each material its own vertices (more than 16-bit triangles reach) and names only
+  its bone weights, so it was taken for a static mesh and Skopos left out (a box figure in replays).
+
 ## 0.17.2
 
 - Hair drawn as strands: the BC3 colour maps of hair cards are cut out by their alpha like the BC2 ones. Before, the

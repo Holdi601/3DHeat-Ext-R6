@@ -507,8 +507,10 @@ the operator's default: the body most of the operator's uniforms use, the head
 and headgear most of its headgear records use. The models are in the game's
 bind pose, an A-pose (`rig.pose: "apose"`, `armed: false`); `rig.points` are
 the joints from the body's own bones (pelvis, spine, neck, head, hips, knees,
-ankles, shoulders, elbows, wrists; left is the operator's left, -z). Skopos
-(a robot body) is not written.
+ankles, shoulders, elbows, wrists; left is the operator's left, -z). Each
+operator is named as the replays name it (`Thorn`, `Nøkk`, ...), from the
+replay operator id its ability record holds, so a replay finds its model;
+Skopos is written with the body of its shells.
 
 Each model is drawn as the operator wears its first uniform and headgear (the
 first the operator's record names): one primitive per material slot, with
@@ -526,20 +528,24 @@ dyes it: where a material's dye mask (or, without one, its colour map's alpha)
 says, the colour map times twice the dye (0.5 changes nothing).
 
 ```
-operator   kind 11a20649; its ability record (d0ec9ccc) holds its working
-           name, a string `4d ce c9 5f, length:u32, text`
+operator   kind 11a20649; its ability record (d0ec9ccc) holds the replays'
+           operator id (u64) and, for most, its working name, a string
+           `4d ce c9 5f, length:u32, text`
 uniform    kind 03590dc3, headgear kind 9095abae: name the operator record
            and, through 7fe5f877 and prefabs (590e73fb), the skinned models
 wrapper    kind 7dfeb735: bones `dc 1a 32 f8, name hash:u32, 4x4 matrix`
            (the inverse bind pose), then the mesh
-skinned    kind abeb2dfb with header word 11 non-zero: float32 x, y, z per
+skinned    kind abeb2dfb with header word 10 or 11 non-zero: float32 x, y, z per
 mesh       vertex first, then three streams of 4 bytes a vertex, then the
            texture coordinates (two half floats a vertex), then the rest;
            u16 triangles; the levels of detail one after the other, each over
            the same vertices. After the triangles a table, per level and
-           material slot nine u32s (_, 0, vertices, first cluster, clusters,
-           slot, the level's triangles, 0, 0), clusters of 64 triangles, the
-           last of a submesh padded; header word 19 is the number of slots
+           material slot nine u32s (_, first vertex, vertices, first cluster,
+           clusters, slot, the level's triangles, 0, 0), clusters of 64
+           triangles, the last of a submesh padded; header word 19 is the
+           number of slots. A mesh with more vertices than u16 reaches gives
+           each slot its own vertices (first vertex > 0), its triangles
+           counted from there, the level's triangles 0
 material   kind 505a2021: its texture stubs; float4 dyes (name hashes
            b89d11a6, da050c32, 5a5f42a7, type byte 0d); a wrapper names its
            mesh's materials by slot right after the mesh
