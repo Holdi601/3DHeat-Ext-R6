@@ -473,12 +473,12 @@ reader gives a mark's `surface`, and the map version by the same world id.
   surface out (ivy, leaf cards, fences, leaves strewn on a roof, decals at
   half their alpha). Where a
   placed object names its own material in place of its model's (the models'
-  "override me" stand-ins), its own is drawn. Only a material's first colour
-  map is used: the game's blended layers and its lighting are not rebuilt, so
-  a surface shows its base colour. A detailed prop is drawn lighter in the
+  "override me" stand-ins), its own is drawn. A two-layer material mixes its
+  second layer by its vertices' weights; the game's lighting is not rebuilt. A detailed prop is drawn lighter in the
   game's own coarser level with its texture, else simplified in its main
   material's mean colour (a cut-out prop is never simplified); soft walls'
-  and floors' faces take their material's mean colour. `--no-textures` writes the levels untextured, as
+  and floors' faces, which have no texture coordinates, are projected flat at
+  the density their colour map has elsewhere in the level. `--no-textures` writes the levels untextured, as
   before; the `.json` says how many materials were textured (`textures`).
 
 ### Oodle

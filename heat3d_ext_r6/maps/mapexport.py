@@ -332,6 +332,10 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     sheet_of: dict[int, int] = {}
     # A mesh's material slots drawn as glass (`level.glass`).
     glass_slots: dict[int, frozenset[int]] = {}
+    # With `paint`: how many repeats a metre each colour map is drawn at where a mesh has texture coordinates
+    # (`level.texel_density`), for the sheets, which have none.
+    density: dict[int, list[float]] = {}
+    sheet_uv: dict[str, int] = {}
     for p in placed:
         if p.mesh in meshes:
             continue
@@ -343,7 +347,7 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                     raise ValueError("group without a shape")
                 pos, tris = found
                 if paint is not None:
-                    # Its one material, drawn in its mean colour: the face has no texture coordinates.
+                    # Its one material: the face has no texture coordinates, it gets them below (`level.planar_uv`).
                     named = [v for _, v in level.refs(lib.read(p.mesh), lib.ids_of(level.MATERIAL))]
                     if named:
                         sheet_of[p.mesh] = named[0]
@@ -353,6 +357,12 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                 uv = level.texcoords(body) if paint is not None else None
                 if uv is not None:
                     looks[p.mesh] = (of, uv)
+                    mats = level.materials_of(lib, p.mesh, p.via)
+                    for slot in np.unique(of).tolist():
+                        colour = paint.colour_of(mats[slot]) if slot < len(mats) else None
+                        d = level.texel_density(pos, tris[of == slot], uv) if colour is not None else None
+                        if d is not None:
+                            density.setdefault(colour, []).append(d)
                     wt = level.layer_weights(body)
                     if wt is not None and (wt != 255).any():
                         weights[p.mesh] = wt
@@ -367,6 +377,21 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                 bounds[p.mesh] = (pos.min(0), pos.max(0))
         except (ValueError, KeyError, OSError):
             meshes[p.mesh] = None
+    # The sheets drawn with their colour maps, projected flat at the density the map has elsewhere; a map used
+    # nowhere else at the level's middle density.
+    if sheet_of:
+        middle = float(np.median([np.median(v) for v in density.values()])) if density else None
+        for mesh, material in sheet_of.items():
+            colour = paint.colour_of(material) if paint is not None else None
+            shape = meshes.get(mesh)
+            if colour is None or shape is None:
+                continue
+            d = float(np.median(density[colour])) if colour in density else middle
+            if d is None:
+                continue
+            got = "sheet_uv" if colour in density else "sheet_uv_fallback"
+            sheet_uv[got] = sheet_uv.get(got, 0) + 1
+            looks[mesh] = (np.zeros(len(shape[1]), np.int32), level.planar_uv(shape[0], shape[1], d))
     # A breakable object is its whole; the pieces it breaks into are not drawn on top of it. Nor is anything twice in
     # one place (some props are placed by two entities).
     of_group: dict[int, dict[int, tuple[np.ndarray, np.ndarray]]] = {}
@@ -397,7 +422,7 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     w = glb.Writer()
     variants: dict[tuple, tuple[int | None, int | None, int | None]] = {}
     counts = {"placements": 0, "skipped_far": 0, "skipped_broken": 0, "ground_triangles": 0, "structure_triangles": 0,
-              "breakable_parts": 0, "simplified_meshes": 0, "triangles_before_simplifying": 0, "plates": 0, "glass_triangles": 0}
+              "breakable_parts": 0, "simplified_meshes": 0, "triangles_before_simplifying": 0, "plates": 0, "glass_triangles": 0, **sheet_uv}
     # detail "instanced": the props' placements by mesh (each the node matrix in the viewer's frame).
     instanced: dict[int, list[np.ndarray]] = {}
     chained: dict[int, bool] = {}

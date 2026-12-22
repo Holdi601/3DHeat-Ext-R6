@@ -257,6 +257,41 @@ def texcoords(body: bytes) -> np.ndarray | None:
     return uv
 
 
+def texel_density(pos: np.ndarray, tris: np.ndarray, uv: np.ndarray) -> float | None:
+    """How many texture repeats a metre of the surface holds (texture coordinates against world area, square-rooted);
+    None where the triangles have no area."""
+    if not len(tris):
+        return None
+    a, b, c = pos[tris[:, 0]], pos[tris[:, 1]], pos[tris[:, 2]]
+    world = np.linalg.norm(np.cross(b - a, c - a), axis=1).sum()
+    ua, ub, uc = uv[tris[:, 0]], uv[tris[:, 1]], uv[tris[:, 2]]
+    d1, d2 = ub - ua, uc - ua
+    tex = np.abs(d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]).sum()
+    if not np.isfinite(tex) or world <= 1e-9 or tex <= 0:
+        return None
+    return float(np.sqrt(tex / world))
+
+
+def planar_uv(pos: np.ndarray, tris: np.ndarray, density: float) -> np.ndarray:
+    """Texture coordinates for a flat face that has none (a soft wall's or floor's sheet): projected along its normal
+    at `density` repeats a metre, a wall's v down its height, a floor's u and v along x and y."""
+    p = np.asarray(pos, np.float64)
+    if len(tris):
+        n = np.cross(p[tris[:, 1]] - p[tris[:, 0]], p[tris[:, 2]] - p[tris[:, 0]])
+        ref = n[np.argmax(np.linalg.norm(n, axis=1))]
+        n = np.where((n @ ref)[:, None] < 0, -n, n).sum(0)
+    else:
+        n = np.array([0.0, 0.0, 1.0])
+    n = n / max(np.linalg.norm(n), 1e-12)
+    if abs(n[2]) > 0.7:
+        t, b = np.array([1.0, 0.0, 0.0]), np.array([0.0, -1.0, 0.0])
+    else:
+        t = np.cross([0.0, 0.0, 1.0], n)
+        t /= max(np.linalg.norm(t), 1e-12)
+        b = np.array([0.0, 0.0, -1.0])
+    return (np.stack([p @ t, p @ b], axis=1) * density).astype(np.float32)
+
+
 #: Where the 24-byte layout keeps each vertex's colour (RGBA, one byte each): its alpha is how much of a two-layer
 #: material's first layer the vertex shows (255: all of it; 0: all of the second).
 COLOUR_AFTER = 16

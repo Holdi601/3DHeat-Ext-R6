@@ -11,11 +11,13 @@
   they are installed, as the operator models' are), by the mesh's own texture coordinates, repeating along walls. Ivy,
   leaf cards, fences and leaves strewn on roofs are cut out by their alpha; an alpha that is a blend mask or a height
   is left out. Where a placed object names its own material in place of its model's, its own is drawn (the models'
-  "override me" stand-ins no longer show). Only a material's first colour map is used: blended layers and the game's
-  lighting are not rebuilt. A detailed prop is drawn lighter in the game's own coarser level with its texture, else
+  "override me" stand-ins no longer show). The game's lighting is not rebuilt. A detailed prop is drawn lighter in the game's own coarser level with its texture, else
   simplified in its main material's mean colour; a cut-out prop (leaves, debris) is never simplified into a solid
   sheet. Decals (cracks, stains, rust and grime streaks, dirt strewn on floors) are cut out at half their alpha
-  rather than drawn as their whole rectangle. Soft walls' and floors' faces take their material's mean colour. A
+  rather than drawn as their whole rectangle. Soft walls' and floors' faces, which have no texture coordinates, are
+  textured too: projected flat along the face at the density their colour map has on the meshes that do have them
+  (the median of its texels a metre), or the level's median density for a map used nowhere else (`sheet_uv` and
+  `sheet_uv_fallback` in the `.json`); a face whose material has no colour map takes its mean colour. A
   lighter prop's windows stay glass (they were drawn in the glass's mean colour, white).
   `--texture-size` (default 512) and `--no-textures` (untextured, as before). A level file is about twice as large.
 - Two-layer materials (concrete with mud, plaster with grime) draw their second layer where their vertices say: each

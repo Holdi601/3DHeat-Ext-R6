@@ -110,6 +110,9 @@ class _Paint:
     def cut(self, material):
         return material in self.cuts
 
+    def colour_of(self, material):
+        return material if material in self.ids else None
+
     def blends(self, material):
         return material in self.layered
 
@@ -276,6 +279,63 @@ def test_a_soft_wall_is_drawn_in_its_materials_colour(tmp_path):
     assert info["ground_triangles"] + info["structure_triangles"] > 0
     # Not left untextured (the viewer's white): its material's mean colour.
     assert prims and all(doc["materials"][p["material"]]["name"] == f"{plaster:x} mean" for p in prims)
+
+
+def _entity(rid: int, holder: int, at=(0.0, 0.0, 0.0)) -> bytes:
+    matrix = np.eye(4)
+    matrix[3, :3] = at
+    return _resource(level.ENTITY, rid, struct.pack("<I", level.ENTITY) + matrix.astype("<f4").tobytes()
+                     + b"\x01\x02" + b"\xf8\xfb" + struct.pack("<Q", holder))
+
+
+def test_a_soft_wall_takes_its_texture_at_the_density_it_has_elsewhere(tmp_path):
+    from test_level import _face
+
+    # A brick wall with texture coordinates (QUAD, UV: 2 x 3 m, the texture 4 times along and 3 times up: 1.41
+    # repeats a metre over its area), and two soft walls without any: one of the same brick, one of a plaster used
+    # nowhere else.
+    root = tmp_path / "unpacked"
+    brick, plaster, wall, other = 0x500401, 0x500402, 0x500209, 0x50020A
+    _write(root / "datapc64_merged_bnk_mesh", "datapc64_merged_bnk_mesh.forge", [
+        (0x500101, level.MESH, _mesh(0x500101, QUAD, UV, [([(0, 1, 2), (0, 2, 3)], 0)])),
+    ])
+    _write(root / "datapc64_pvp04_clubhouse_mod", "datapc64_pvp04_clubhouse_mod.forge", [
+        (WORLD_ID, level.WORLD, _resource(level.WORLD, WORLD_ID, b"\x00" * 16)),
+        (0x500201, level.WRAPPER, _resource(level.WRAPPER, 0x500201, struct.pack("<QIQ", 0x500101, 1, brick))),
+        (wall, level.GROUP, _resource(level.GROUP, wall, _face(0.0) + struct.pack("<Q", brick))),
+        (other, level.GROUP, _resource(level.GROUP, other, _face(0.0) + struct.pack("<Q", plaster))),
+        (0x500301, level.ENTITY, _entity(0x500301, 0x500201, (0.0, 8.0, 0.0))),
+        (0x500302, level.ENTITY, _entity(0x500302, wall)),
+        (0x500303, level.ENTITY, _entity(0x500303, other, (4.0, 0.0, 0.0))),
+        (brick, level.MATERIAL, _resource(level.MATERIAL, brick, b"\x00" * 12)),
+        (plaster, level.MATERIAL, _resource(level.MATERIAL, plaster, b"\x00" * 12)),
+    ])
+    lib = level.Library(root, kinds=mapexport.LEVEL_KINDS)
+    info = mapexport.build(lib, root / "datapc64_pvp04_clubhouse_mod", "Clubhouse", tmp_path / "levels",
+                           "pvp04_clubhouse", paint=_Paint({brick, plaster}))
+    assert info["sheet_uv"] == 1 and info["sheet_uv_fallback"] == 1
+    doc, blob = glb.read(tmp_path / "levels" / "r6_Clubhouse.glb")
+    prims = [p for m in doc["meshes"] for p in m["primitives"]]
+    names = [doc["materials"][p["material"]]["name"] for p in prims]
+    # All three textured (no mean colour), each soft wall at the brick wall's density, its v running down the wall.
+    assert sorted(names) == sorted([f"{brick:x}", f"{brick:x}", f"{plaster:x}"])
+    for p in prims:
+        pos = glb.accessor(doc, blob, p["attributes"]["POSITION"])
+        uv = glb.accessor(doc, blob, p["attributes"]["TEXCOORD_0"])
+        tris = glb.accessor(doc, blob, p["indices"]).reshape(-1, 3)
+        assert np.isclose(level.texel_density(pos, tris, uv), np.sqrt(2), rtol=1e-3)
+        up = pos[:, 1]  # the viewer's up
+        assert np.corrcoef(up, uv[:, 1])[0, 1] < -0.99 or np.ptp(uv[:, 1]) == np.ptp(UV, axis=0)[1]
+
+
+def test_planar_coordinates_of_a_floor_and_a_wall():
+    square = np.array([(0, 0, 0), (2, 0, 0), (2, 2, 0), (0, 2, 0)], float)
+    tris = np.array([(0, 1, 2), (0, 2, 3)])
+    uv = level.planar_uv(square, tris, 0.5)
+    assert np.allclose(uv, [(0, 0), (1, 0), (1, -1), (0, -1)])
+    wall = square[:, [0, 2, 1]]  # the same square standing up along x
+    uv = level.planar_uv(wall, tris, 0.5)
+    assert np.isclose(level.texel_density(wall, tris, uv), 0.5) and np.allclose(uv[:, 1], -wall[:, 2] * 0.5)
 
 
 def test_a_simplified_window_stays_glass(tmp_path):

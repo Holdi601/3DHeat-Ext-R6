@@ -143,6 +143,10 @@ class LevelPaint:
                 self._encoded[key] = None  # type: ignore[index]
         return self._encoded[key]  # type: ignore[index]
 
+    def colour_of(self, material: int) -> int | None:
+        """A material's colour map (a descriptor); None where it has none."""
+        return self._painter.maps(material).get(textures.COLOUR) if material >= level.BUILT_IN else None
+
     def blends(self, material: int) -> bool:
         """Whether a material draws a second layer by its vertices' weights."""
         return material >= level.BUILT_IN and self._encode(material) is not None and self._second(material) is not None
