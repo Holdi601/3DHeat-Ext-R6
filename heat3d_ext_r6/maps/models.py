@@ -570,6 +570,10 @@ HAIR_CARDS = {HAIR_SHADER, 0x55B93242F6}
 GLASS_SHADER = 0x3BD13B9E
 #: Glass drawn without a colour map (linear RGB, opacity): a faint dark tint.
 GLASS = (0.05, 0.06, 0.07, 0.3)
+#: The parts that are clothing, and the `extras.kind` that marks their materials: what a viewer may wash in a team's
+#: colour (the head is face and skin, never washed).
+CLOTHED = {"body", "headgear"}
+PAINT = "paint"
 #: Hair where a part has none to take its colour from (linear RGB): dark brown.
 HAIR = (0.03, 0.02, 0.012)
 
@@ -698,23 +702,28 @@ def _part_mesh(w: glb.Writer, part: str, p: Part, k: int, paint: Painter | None,
         mat = p.materials[slot] if slot < len(p.materials) else None
         img = images.get(mat)
         glass = mat is not None and paint.glass(mat)
+        # Clothing is "paint", the surfaces a viewer may wash in its team's colour: the body's and the headgear's,
+        # never the head (face, skin), hair or glass. Washed with the rest, faces turned violet.
+        hairy = mat is not None and (paint.hair(mat) or paint.shader(mat) in HAIR_CARDS)
+        kind = PAINT if part in CLOTHED and not glass and not hairy else None
         if img:
-            key = mat
+            key = (mat, kind)
         elif mat is not None and paint.hair(mat):
             key = ("hair", hair)
         elif glass:
             key = "glass"
         else:
-            key = None
+            key = ("untextured", kind)
         if key not in made:
             if img:
-                made[key] = w.textured(f"{key:x}", w.image(img[0], img[1]), img[2], see_through=GLASS[3] if glass else None)
+                made[key] = w.textured(f"{mat:x}", w.image(img[0], img[1]), img[2],
+                                       see_through=GLASS[3] if glass else None, kind=kind)
             elif key == "glass":
                 made[key] = w.see_through("glass", GLASS[:3], GLASS[3])
-            elif key is not None:
+            elif key[0] == "hair":
                 made[key] = w.plain("hair", hair)
             else:
-                made[key] = w.plain("untextured")
+                made[key] = w.plain("untextured", kind=kind)
         pieces.append((t[slots == slot], made[key]))
     return w.mesh_slots(part, acc, w.texcoords(p.uvs[lod]), pieces)
 
@@ -744,7 +753,7 @@ def write_glb(look: Look, path: Path, build: str, paint: Painter | None = None) 
         "height": round(float(hi[1] - lo[1]), 3), "parts": list(look.parts), "tris": tris,
         "lodSources": [w.nodes[n]["extras"]["sourceLod"] for n in lod_nodes],
         "simplified": [False] * LODS, "pivots": {},
-        "textured": sum(1 for key in made if isinstance(key, int)),
+        "textured": len({key[0] for key in made if isinstance(key, tuple) and isinstance(key[0], int)}),
     }
     rig = {"format": 1, "pose": "apose", "armed": False}
     points = rig_points(look.bones, look.head)

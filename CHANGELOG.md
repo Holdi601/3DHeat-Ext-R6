@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.5
+
+- The clothing is marked: the body's and the headgear's materials carry `extras.kind` "paint", the head's (face,
+  skin), the hair's and the glass never. A viewer that washes figures in their team's colour washes the clothing only;
+  before, faces were washed too and looked violet.
+
 ## 0.17.4
 
 - The flat hair under the strands takes the colour of the part's hair cards. It took the first cut-out of the part,

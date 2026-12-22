@@ -518,7 +518,9 @@ texture coordinates and that material's colour map (at most 512 pixels, JPEG;
 hair strands PNG, cut out by their alpha: BC2 maps and the BC3 maps of the hair
 shaders 3051c028 and 55b93242f6). Glass (shader 3bd13b9e: lenses, visors,
 goggles) and materials that name no map at all (films over eyes and lenses) are
-see-through (`alphaMode` BLEND, `extras.kind` "glass"). The colour maps are read from the
+see-through (`alphaMode` BLEND, `extras.kind` "glass"). The clothing (the body's and the headgear's
+materials, never the head's, the hair's or glass) carries `extras.kind` "paint": what a viewer may wash in a team's
+colour. The colour maps are read from the
 game's texture banks where they are installed (`--game` or `HEAT3D_R6_GAME`,
 read only), which needs Oodle (`--oodle` or `HEAT3D_OODLE`) and Pillow; the
 banks' tables are kept in `<cache>/texture-banks.json` for the next run.

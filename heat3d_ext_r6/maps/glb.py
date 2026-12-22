@@ -58,10 +58,11 @@ class Writer:
         self.textures.append({"source": len(self.images) - 1, "sampler": 0})
         return len(self.textures) - 1
 
-    def textured(self, name: str, texture: int, cutout: bool = False, see_through: float | None = None) -> int:
+    def textured(self, name: str, texture: int, cutout: bool = False, see_through: float | None = None,
+                 kind: str | None = None) -> int:
         """
         A plain, rough material drawing a texture (`cutout`: its alpha cuts it out; `see_through`: glass of that
-        opacity); returns its index.
+        opacity; `kind`: its `extras.kind`, such as "paint"); returns its index.
         """
         m = {"name": name, "pbrMetallicRoughness": {
             "baseColorTexture": {"index": texture}, "metallicFactor": 0.0, "roughnessFactor": 1.0}}
@@ -70,6 +71,8 @@ class Writer:
             m.update({"alphaMode": "BLEND", "doubleSided": True, "extras": {"kind": "glass"}})
         elif cutout:
             m.update({"alphaMode": "MASK", "alphaCutoff": 0.5, "doubleSided": True})
+        if kind and see_through is None:
+            m["extras"] = {"kind": kind}
         self.materials.append(m)
         return len(self.materials) - 1
 
@@ -80,10 +83,13 @@ class Writer:
                                                         "metallicFactor": 0.0, "roughnessFactor": 0.1}})
         return len(self.materials) - 1
 
-    def plain(self, name: str, colour: tuple[float, float, float] = (0.6, 0.6, 0.6)) -> int:
-        """A rough material of one colour (linear rgb); returns its index."""
-        self.materials.append({"name": name, "pbrMetallicRoughness": {
-            "baseColorFactor": [*map(float, colour), 1.0], "metallicFactor": 0.0, "roughnessFactor": 1.0}})
+    def plain(self, name: str, colour: tuple[float, float, float] = (0.6, 0.6, 0.6), kind: str | None = None) -> int:
+        """A rough material of one colour (linear rgb; `kind`: its `extras.kind`); returns its index."""
+        m = {"name": name, "pbrMetallicRoughness": {
+            "baseColorFactor": [*map(float, colour), 1.0], "metallicFactor": 0.0, "roughnessFactor": 1.0}}
+        if kind:
+            m["extras"] = {"kind": kind}
+        self.materials.append(m)
         return len(self.materials) - 1
 
     def mesh_slots(self, name: str, positions: int, texcoords: int | None,

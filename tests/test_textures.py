@@ -284,6 +284,31 @@ def test_pack_with_colour_maps(tmp_path):
     assert np.allclose(_colour_of(doc, blob, prims[1]), [0, 0, 255], atol=8)
     uv = glb.accessor(doc, blob, prims[0]["attributes"]["TEXCOORD_0"])
     assert uv.shape[1] == 2 and np.allclose(sorted(uv[:, 0]), sorted(BOX_UV[:, 0]), atol=1e-3)
+    # The body's (and headgear's) materials are clothing, "paint" a viewer may wash in the team's colour; the head's
+    # never (washed, faces turned violet).
+    kinds = {doc["nodes"][c]["name"]: {doc["materials"][q["material"]].get("extras", {}).get("kind")
+                                       if "material" in q else None
+                                       for q in doc["meshes"][doc["nodes"][c]["mesh"]]["primitives"]}
+             for c in lod0["children"]}
+    assert kinds["body"] == {"paint"} and "paint" not in kinds["head"]
+
+
+def test_hair_cards_glass_and_the_head_are_never_paint(tmp_path):
+    root, game = _cache_and_game(tmp_path)
+    lib = level.Library(root, kinds=models.KINDS)
+    banks = textures.Banks(game, _no_oodle, None)
+    paint = models.Painter(lib, banks)
+    pts = np.array(BOX_PTS, dtype=np.float32)
+    tris = np.array(SIDES[:6], dtype=np.uint32).reshape(-1, 3)
+    part = models.Part(mesh=1, wrapper=2, lods=[(pts, tris)], top=1.0, height=1.0,
+                       slots=[np.array([0, 0, 1, 1, 2, 2])], uvs=[np.array(BOX_UV, dtype=np.float32)],
+                       materials=[MAT_SKIN, MAT_CARDS, MAT_VISOR])
+    for name, want in (("headgear", [models.PAINT, None, None]), ("head", [None, None, None])):
+        w = glb.Writer()
+        mesh = models._part_mesh(w, name, part, 0, paint, {})
+        got = [w.materials[q["material"]].get("extras", {}).get("kind") for q in w.meshes[mesh]["primitives"]]
+        assert [g if g != "glass" else None for g in got] == want, name
+    banks.close()
 
 
 def test_pack_without_banks_says_why(tmp_path):
