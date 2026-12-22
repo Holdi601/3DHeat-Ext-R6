@@ -643,7 +643,7 @@ class Painter:
         if size is not None and px.shape[:2] != size:
             from PIL import Image
 
-            px = np.asarray(Image.fromarray(px).resize((size[1], size[0]), Image.BILINEAR))
+            px = np.asarray(textures.resize_bands(Image.fromarray(px), (size[1], size[0]), Image.BILINEAR))
         return px
 
     def image(self, material: int) -> tuple[bytes, str, bool] | None:

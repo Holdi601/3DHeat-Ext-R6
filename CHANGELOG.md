@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Resized colour maps keep their colour where alpha is 0 or low: each channel is resized on its own (Pillow
+  weights an RGBA picture's colour by its alpha, which turned masked texels black).
+
 ## 0.20.0
 
 - Levels are textured: every surface is drawn with its material's colour map from the game's texture banks (read where

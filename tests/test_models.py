@@ -163,3 +163,19 @@ def test_operator_named_by_the_replays_id(tmp_path):
     assert models.replay_name(b"\x09\x00\x00\x00!!PANACHE" + struct.pack("<Q", sens)) == "Sens"
     # Two different operators' ids in one record say nothing.
     assert models.replay_name(struct.pack("<QQ", thorn, sens)) is None and models.replay_name(b"") is None
+
+
+def test_resizing_keeps_colour_where_alpha_is_zero(monkeypatch):
+    # Alpha here is data (a mask), not opacity: Pillow alone would weight the colour by it and turn it black.
+    from types import SimpleNamespace
+
+    from heat3d_ext_r6.maps import textures
+
+    rgba = np.zeros((64, 64, 4), np.uint8)
+    rgba[..., 0], rgba[..., 1], rgba[..., 2] = 200, 120, 40
+    monkeypatch.setattr(textures, "describe", lambda *a: None)
+    monkeypatch.setattr(textures, "colour_map", lambda *a: rgba)
+    painter = models.Painter(SimpleNamespace(read=lambda rid: b""), None)
+    small = painter._decode(1, True, (16, 16))
+    assert small.shape == (16, 16, 4) and small[..., 3].max() == 0
+    assert np.abs(small[..., :3].astype(int) - [200, 120, 40]).max() <= 1

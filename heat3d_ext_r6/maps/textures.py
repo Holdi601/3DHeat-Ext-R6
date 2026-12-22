@@ -70,6 +70,16 @@ class Descriptor:
     data: list[int]  # resource ids in the banks, in the descriptor's order
 
 
+def resize_bands(im, size: tuple[int, int], resample):
+    """An image resized channel by channel. Pillow weights an RGBA image's colour by its alpha when it resizes,
+    so where alpha is 0 the colour came out black: wrong where alpha is data (masks, gloss)."""
+    from PIL import Image
+
+    if im.mode != "RGBA":
+        return im.resize(size, resample)
+    return Image.merge("RGBA", [band.resize(size, resample) for band in im.split()])
+
+
 def payload(body: bytes) -> int:
     """Where a resource's payload (kind, id, ...) starts."""
     return forge.head(body)[2]
