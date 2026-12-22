@@ -107,6 +107,10 @@ def test_descriptor_mips_and_decode():
     assert textures.pixels(_data(DATA_RED, b"abcd")) == b"abcd"
     with pytest.raises(textures.TextureError):
         textures.decode(textures.Descriptor(1, 0, 99, 4, 4, 1, []), b"", 4)
+    # A normal map (format 6, BC5): two BC4 blocks a 4x4 block, x in red and y in green (blue 0).
+    bc5 = bytes([200, 100]) + bytes(6) + bytes([50, 10]) + bytes(6)
+    px = textures.decode(textures.Descriptor(2, 1, 6, 4, 4, 1, []), bc5, 4)
+    assert px.shape == (4, 4, 3) and (px == [200, 50, 0]).all()
     assert textures.stub_use(_stub(STUB_RED, 7, DESC_RED)) == 7
     assert textures.stub_target(_stub(STUB_RED, 7, DESC_RED)) == DESC_RED
 

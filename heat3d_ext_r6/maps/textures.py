@@ -17,7 +17,8 @@ What the archives hold, worked out here from the installed game's files:
                   then the pixels: one mip, or the tail of the mip chain from
                   some mip down to 1x1, largest first; a short trailer follows
     formats       2 and 3 BC1, 4 BC2 (hair: its alpha cuts the strands out),
-                  5 BC3, 6 BC5 (normal maps, not read), 14 BC4 (8 bytes a block)
+                  5 BC3, 6 BC5 (normal maps: x and y in red and green), 14 BC4
+                  (8 bytes a block)
 
 A descriptor's data is split by size: the small mips in one bank, each larger
 mip in its own. Only the mip asked for is read and decoded.
@@ -44,7 +45,7 @@ DATA = 0xD7B5C478
 SIZE_MARK = bytes.fromhex("777d696f")
 PIXEL_MARK = bytes.fromhex("3d4b0cc3")
 #: Descriptor format -> (Pillow's BCn decoder number, bytes per 4x4 block).
-FORMATS = {2: (1, 8), 3: (1, 8), 4: (2, 16), 5: (3, 16), 14: (4, 8)}
+FORMATS = {2: (1, 8), 3: (1, 8), 4: (2, 16), 5: (3, 16), 6: (5, 16), 14: (4, 8)}
 #: Formats whose alpha is a cut-out (hair cards): BC2.
 CUTOUT = {4}
 #: Formats with an alpha channel (BC2, BC3): on a hair card's shader a cut-out too (`models.HAIR_CARDS`).
@@ -168,7 +169,7 @@ def decode(d: Descriptor, data: bytes, largest: int = 512, alpha: bool = False) 
     for k in range(k0, last + 1):
         w, h = max(1, d.width >> k), max(1, d.height >> k)
         if (w <= largest and h <= largest) or k == last:
-            mode = "L" if n == 4 else "RGBA"
+            mode = "L" if n == 4 else "RGB" if n == 5 else "RGBA"
             img = Image.frombytes(mode, (w, h), data[at:at + sizes[k]], "bcn", n)
             return np.asarray(img.convert("RGBA" if alpha else "RGB"))
         at += sizes[k]
