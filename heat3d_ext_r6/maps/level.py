@@ -6,7 +6,8 @@ A Siege map as level geometry, from the forge archives' unpacked resources.
                bytes), u32 words: 0, 0, a constant, size, 0x14, LODs, vertex
                stride, vertex bytes, index bytes, ... and at +96 the buffer:
                positions first, one `x, y, z, s: int16` per vertex
-               (position = xyz * s / 32768, s signed: a per-vertex scale),
+               (position = xyz * s / 32768, s signed: a per-vertex scale;
+               float32 x, y, z in the 36- and 40-byte layouts),
                then the other vertex streams, then the triangles as u16
                indices (index bytes / 2 of them, in groups of 64 triangles,
                padded with repeats)
@@ -195,8 +196,11 @@ def decode_mesh_slots(body: bytes, lod: int = 0,
         raise ValueError("mesh with an unexpected vertex layout")
     count = vbytes // stride
     buf = at + 108
-    q = np.frombuffer(body, "<i2", count=count * 4, offset=buf).reshape(count, 4).astype(np.float32)
-    pos = q[:, :3] * (q[:, 3:4] / 32768.0)
+    if stride in FLOAT_POSITIONS:
+        pos = np.frombuffer(body, "<f4", count=count * 3, offset=buf).reshape(count, 3).astype(np.float32)
+    else:
+        q = np.frombuffer(body, "<i2", count=count * 4, offset=buf).reshape(count, 4).astype(np.float32)
+        pos = q[:, :3] * (q[:, 3:4] / 32768.0)
     idx = np.frombuffer(body, "<u2", count=ibytes // 2, offset=buf + vbytes)
     slot = np.zeros(len(idx), np.int32)
     table = lod_table(body)
@@ -229,8 +233,12 @@ def decode_mesh_slots(body: bytes, lod: int = 0,
 #: streams of four bytes a vertex, then the coordinates, two half floats a vertex. Found on the installed maps: over
 #: these the texture's size on a mesh's faces is steady (as a texture's is), over the other streams it is not. They
 #: run past 0..1 where a texture repeats along a wall.
-UV_STRIDE = 24
-UV_AFTER = 20
+# Where each vertex layout (by its stride) keeps the texture coordinates, half2, as a stream of their own: after the
+# int16 positions (8 bytes) and three 4-byte streams in the common 24-byte layout; after float32 positions (12 bytes)
+# and three 4-byte streams in the 36- and 40-byte layouts (small props: then a second set or nothing, then a colour).
+UV_AFTER = {24: 20, 36: 24, 40: 24}
+# The layouts whose positions are float32 x, y, z (12 bytes) in place of `x, y, z, s: int16`.
+FLOAT_POSITIONS = frozenset({36, 40})
 
 
 def texcoords(body: bytes) -> np.ndarray | None:
@@ -240,10 +248,10 @@ def texcoords(body: bytes) -> np.ndarray | None:
         return None
     w = struct.unpack_from("<24I", body, at + 12)
     stride, vbytes = w[7], w[8]
-    if stride != UV_STRIDE or not vbytes or vbytes % stride:
+    if stride not in UV_AFTER or not vbytes or vbytes % stride:
         return None
     n = vbytes // stride
-    uv = np.frombuffer(body, "<f2", count=n * 2, offset=at + 108 + n * UV_AFTER).reshape(n, 2).astype(np.float32)
+    uv = np.frombuffer(body, "<f2", count=n * 2, offset=at + 108 + n * UV_AFTER[stride]).reshape(n, 2).astype(np.float32)
     if not np.isfinite(uv).all() or np.abs(uv).max() > 4096:
         return None
     return uv

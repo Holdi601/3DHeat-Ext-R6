@@ -51,8 +51,31 @@ def test_texture_coordinates_and_slots():
     # Another vertex layout has no coordinates read from it.
     other = bytearray(body)
     at = level.head(bytes(other))[2]
-    struct.pack_into("<I", other, at + 12 + 28, 36)
+    struct.pack_into("<I", other, at + 12 + 28, 32)
     assert level.texcoords(bytes(other)) is None
+
+
+def _small_prop(rid: int, points, uv, stride: int) -> bytes:
+    """A mesh in the 36- or 40-byte layout: float32 positions, three 4-byte streams, the texture coordinates as half
+    floats, then (40 bytes) a second set, then a colour."""
+    n = len(points)
+    verts = np.asarray(points, "<f4").tobytes() + b"\x11" * (n * 12) + np.asarray(uv, "<f2").tobytes()
+    verts += b"\x22" * (n * (stride - 32)) + b"\xff\x00\x00\x00" * n
+    index = np.array([0, 1, 2, 0, 2, 3] + [3, 3, 3] * (level.CLUSTER - 2), dtype="<u2").tobytes()
+    table = struct.pack("<9I", 0, 0, n, 0, 1, 0, 0, 0, 0)
+    words = [level.MESH, 0, 0, 0xFC9E1595, 0, 0x14, 1, stride, len(verts), len(index)] + [0] * 14
+    words[17], words[19] = 1, 1
+    return _resource(level.MESH, rid, struct.pack("<24I", *words) + verts + index + table)
+
+
+def test_small_props_have_float_positions_and_their_coordinates():
+    # A cup-sized prop: read as int16 positions it was kilometres across, and left out as too far.
+    cup = [(0, 0, 0), (0.08, 0, 0), (0.08, 0, 0.12), (0, 0, 0.12)]
+    for stride in (36, 40):
+        body = _small_prop(2, cup, UV, stride)
+        pos, tris = level.decode_mesh(body)
+        assert np.allclose(pos, cup, atol=1e-6) and tris.tolist() == [[0, 1, 2], [0, 2, 3]]
+        assert np.allclose(level.texcoords(body), UV)
 
 
 def test_cut_out_only_where_the_alpha_is_an_outline():
@@ -61,6 +84,8 @@ def test_cut_out_only_where_the_alpha_is_an_outline():
     solid = np.full((64, 64), 255, np.uint8)
     assert levelpaint.cut_out(5, leaves) and not levelpaint.cut_out(5, blend) and not levelpaint.cut_out(5, solid)
     assert levelpaint.cut_out(3, leaves) and not levelpaint.cut_out(3, solid)
+    # A decal's alpha is its coverage, soft or not: outlined at one half, never drawn as its whole rectangle.
+    assert levelpaint.cut_out(5, blend, decal=True) and not levelpaint.cut_out(5, solid, decal=True)
 
 
 def test_glass_keeps_its_own_material():
@@ -75,8 +100,11 @@ class _Paint:
 
     size, failed = 64, {}
 
-    def __init__(self, textured: set[int]):
-        self.ids, self._made, self.textured = textured, {}, 0
+    def __init__(self, textured: set[int], cuts: set[int] = frozenset()):
+        self.ids, self.cuts, self._made, self.textured = textured, cuts, {}, 0
+
+    def cut(self, material):
+        return material in self.cuts
 
     def material(self, w, material):
         if material not in self._made:
@@ -162,3 +190,77 @@ def test_entity_draws_its_own_material_in_place_of_the_models(tmp_path):
                     paint=_Paint({stand_in, drawn}))
     doc, _ = glb.read(out / "r6_Clubhouse.glb")
     assert [m["name"] for m in doc["materials"]] == [f"{drawn:x}"]
+
+
+def _detailed_prop(tmp_path, cut: bool):
+    """A level with one prop of more than PROP_TRIANGLES triangles (a 30 x 30 grid of 0.1 m squares), drawn with one
+    textured material, a cut-out or not."""
+    root = tmp_path / ("cut" if cut else "solid") / "unpacked"
+    leaves = 0x500401
+    k = 31
+    pts = [(x * 0.1, y * 0.1, 0.0) for y in range(k) for x in range(k)]
+    uv = [(x / 30, y / 30) for y in range(k) for x in range(k)]
+    tris = []
+    for y in range(k - 1):
+        for x in range(k - 1):
+            a = y * k + x
+            tris += [(a, a + 1, a + k + 1), (a, a + k + 1, a + k)]
+    assert len(tris) > mapexport.PROP_TRIANGLES
+    _write(root / "datapc64_merged_bnk_mesh", "datapc64_merged_bnk_mesh.forge", [
+        (0x500101, level.MESH, _mesh(0x500101, pts, uv, [(tris, 0)])),
+    ])
+    wrapper = _resource(level.WRAPPER, 0x500201, struct.pack("<QIQ", 0x500101, 1, leaves))
+    entity = _resource(level.ENTITY, 0x500301, struct.pack("<I", level.ENTITY) + np.eye(4).astype("<f4").tobytes()
+                       + b"\x01\x02" + b"\xf8\xfb" + struct.pack("<Q", 0x500201))
+    _write(root / "datapc64_pvp04_clubhouse_mod", "datapc64_pvp04_clubhouse_mod.forge", [
+        (WORLD_ID, level.WORLD, _resource(level.WORLD, WORLD_ID, b"\x00" * 16)),
+        (0x500201, level.WRAPPER, wrapper),
+        (0x500301, level.ENTITY, entity),
+        (leaves, level.MATERIAL, _resource(level.MATERIAL, leaves, b"\x00" * 12)),
+    ])
+    lib = level.Library(root, kinds=mapexport.LEVEL_KINDS)
+    out = root.parent / "levels"
+    info = mapexport.build(lib, root / "datapc64_pvp04_clubhouse_mod", "Clubhouse", out, "pvp04_clubhouse",
+                           paint=_Paint({leaves}, {leaves} if cut else set()))
+    doc, _ = glb.read(out / "r6_Clubhouse.glb")
+    return info, doc
+
+
+def test_a_cut_out_prop_is_not_simplified_into_a_solid_sheet(tmp_path):
+    # Simplified, a leaf card or a scatter of debris is one solid sheet in one colour (white blotches in the viewer).
+    info, doc = _detailed_prop(tmp_path, cut=True)
+    prims = [p for m in doc["meshes"] for p in m["primitives"]]
+    assert info["simplified_meshes"] == 0 and info["kept_cut_out"] == 1
+    assert prims and all("TEXCOORD_0" in p["attributes"] for p in prims)
+    assert all(not doc["materials"][p["material"]]["name"].endswith("mean") for p in prims)
+    # An opaque prop is still simplified, in its material's colour.
+    info, doc = _detailed_prop(tmp_path, cut=False)
+    prims = [p for m in doc["meshes"] for p in m["primitives"]]
+    assert info["simplified_meshes"] == 1
+    assert all(doc["materials"][p["material"]]["name"].endswith("mean") for p in prims)
+
+
+def test_a_soft_wall_is_drawn_in_its_materials_colour(tmp_path):
+    from test_level import _face
+
+    root = tmp_path / "unpacked"
+    plaster, wall = 0x500401, 0x500209
+    _write(root / "datapc64_merged_bnk_mesh", "datapc64_merged_bnk_mesh.forge", [
+        (0x500101, level.MESH, _mesh(0x500101, QUAD, UV, [([(0, 1, 2), (0, 2, 3)], 0)])),
+    ])
+    entity = _resource(level.ENTITY, 0x500301, struct.pack("<I", level.ENTITY) + np.eye(4).astype("<f4").tobytes()
+                       + b"\x01\x02" + b"\xf8\xfb" + struct.pack("<Q", wall))
+    _write(root / "datapc64_pvp04_clubhouse_mod", "datapc64_pvp04_clubhouse_mod.forge", [
+        (WORLD_ID, level.WORLD, _resource(level.WORLD, WORLD_ID, b"\x00" * 16)),
+        (wall, level.GROUP, _resource(level.GROUP, wall, _face(0.0) + struct.pack("<Q", plaster))),
+        (0x500301, level.ENTITY, entity),
+        (plaster, level.MATERIAL, _resource(level.MATERIAL, plaster, b"\x00" * 12)),
+    ])
+    lib = level.Library(root, kinds=mapexport.LEVEL_KINDS)
+    info = mapexport.build(lib, root / "datapc64_pvp04_clubhouse_mod", "Clubhouse", tmp_path / "levels",
+                           "pvp04_clubhouse", paint=_Paint({plaster}))
+    doc, _ = glb.read(tmp_path / "levels" / "r6_Clubhouse.glb")
+    prims = [p for m in doc["meshes"] for p in m["primitives"]]
+    assert info["ground_triangles"] + info["structure_triangles"] > 0
+    # Not left untextured (the viewer's white): its material's mean colour.
+    assert prims and all(doc["materials"][p["material"]]["name"] == f"{plaster:x} mean" for p in prims)

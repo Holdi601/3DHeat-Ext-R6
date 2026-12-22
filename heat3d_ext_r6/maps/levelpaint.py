@@ -34,14 +34,19 @@ CUT_FORMATS = frozenset({3, 4, 5})
 #: A BC3 alpha is an outline (leaves strewn on a roof, a tree's leaf cards) where it is almost all fully clear or fully
 #: drawn: at most this share of the texels in between. A blend mask or height runs through the greys.
 OUTLINE_GREYS = 0.12
+#: The decals' shaders (cracks, rust and grime streaks, dirt and leaves strewn on a floor, sheets of stains): their
+#: alpha is how much of the decal is there, however soft, so it outlines them at one half (glTF MASK, 0.5). Drawn
+#: whole, a decal is the plain rectangle round it.
+DECAL_SHADERS = frozenset({0x3F79ACC4, 0x15552754DC, 0x157BF45621})
 
 
-def cut_out(fmt: int, alpha: np.ndarray) -> bool:
-    """Whether a colour map's alpha cuts its surface out: some texels clear, and for BC3 an outline (`OUTLINE_GREYS`)."""
+def cut_out(fmt: int, alpha: np.ndarray, decal: bool = False) -> bool:
+    """Whether a colour map's alpha cuts its surface out: some texels clear, and for BC3 a decal's (`DECAL_SHADERS`)
+    or an outline (`OUTLINE_GREYS`)."""
     clear = float((alpha < 128).mean())
     if clear < 0.01:
         return False
-    if fmt in (3, 4):
+    if fmt in (3, 4) or decal:
         return True
     greys = float(((alpha > 38) & (alpha < 217)).mean())
     return greys <= OUTLINE_GREYS and clear <= 0.98
@@ -99,9 +104,14 @@ class LevelPaint:
         except (textures.TextureError, ValueError, KeyError, OSError, struct.error) as e:
             self.failed[f"{material:x}"] = f"{type(e).__name__}: {e}"
             return None
-        if px.shape[-1] == 4 and not cut_out(d.format, px[..., 3]):
+        if px.shape[-1] == 4 and not cut_out(d.format, px[..., 3], self._painter.shader(material) in DECAL_SHADERS):
             px = px[..., :3]
         return px, px.shape[-1] == 4
+
+    def cut(self, material: int) -> bool:
+        """Whether a material's colour map is a cut-out (its alpha outlines what is there)."""
+        got = self._encode(material) if material >= level.BUILT_IN else None
+        return bool(got and got[2])
 
     def material(self, w: glb.Writer, material: int) -> int | None:
         """The glTF material drawing `material`'s colour map in `w`; None where it has none."""

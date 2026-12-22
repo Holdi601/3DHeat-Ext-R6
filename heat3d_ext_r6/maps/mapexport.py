@@ -165,15 +165,16 @@ def simplify(pos: np.ndarray, tris: np.ndarray) -> tuple[np.ndarray, np.ndarray]
     return best
 
 
-def lighter(body: bytes, pos: np.ndarray, tris: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """A detailed prop's lighter shape: the game's own finest level of detail within PROP_TRIANGLES, else `simplify`."""
-    table = level.lod_table(body)
-    if table is not None:
-        for lod in range(1, level.levels(body)):
-            p, t = level.decode_mesh(body, lod)
-            if len(t) and len(t) <= PROP_TRIANGLES:
-                return p, t
-    return simplify(pos, tris)
+def game_lighter(body: bytes) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """A detailed prop's finest level of detail of the game's own within PROP_TRIANGLES: (positions, triangles, their
+    material slots), the positions the mesh's whole pool of corners (its texture coordinates fit); None without one."""
+    if level.lod_table(body) is None:
+        return None
+    for lod in range(1, level.levels(body)):
+        p, t, of = level.decode_mesh_slots(body, lod)
+        if len(t) and len(t) <= PROP_TRIANGLES:
+            return p, t, of
+    return None
 
 
 def instanced_prop(lib: level.Library, p: level.Placed, m: tuple[np.ndarray, np.ndarray], diag: float,
@@ -321,6 +322,8 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     panes: dict[int, np.ndarray] = {}
     # With `paint`: a mesh's triangles' material slots and its texture coordinates.
     looks: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    # With `paint`: a soft wall's or floor's face's material.
+    sheet_of: dict[int, int] = {}
     for p in placed:
         if p.mesh in meshes:
             continue
@@ -331,6 +334,11 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                 if found is None:
                     raise ValueError("group without a shape")
                 pos, tris = found
+                if paint is not None:
+                    # Its one material, drawn in its mean colour: the face has no texture coordinates.
+                    named = [v for _, v in level.refs(lib.read(p.mesh), lib.ids_of(level.MATERIAL))]
+                    if named:
+                        sheet_of[p.mesh] = named[0]
             else:
                 body = lib.read(p.mesh)
                 pos, tris, of = level.decode_mesh_slots(body)
@@ -393,6 +401,8 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
         of = looks[p.mesh][0] if p.mesh in looks else None
         # The entity's own materials where it names them in place of the model's (`level.swaps`).
         mats = tuple(p.swap.get(x, x) for x in level.materials_of(lib, p.mesh, p.via)) if of is not None else ()
+        if p.mesh in sheet_of:
+            of, mats = np.zeros(len(m[1]), np.int32), (p.swap.get(sheet_of[p.mesh], sheet_of[p.mesh]),)
         lo, hi = bounds[p.mesh]
         corners = np.array([[x, y, z, 1.0] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]) @ p.matrix
         wlo, whi = corners[:, :3].min(0), corners[:, :3].max(0)
@@ -440,14 +450,27 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
             shape = (key[0], *key[2:-1])
             if shape not in shapes:
                 pos, tris = m
-                uv = looks[p.mesh][1] if of is not None else None
+                uv = looks[p.mesh][1] if p.mesh in looks else None
                 sl = of
                 if light and cut is None:
-                    counts["simplified_meshes"] += 1
-                    pos, tris = lighter(lib.read(p.mesh), pos, tris)
-                    # The simplified shape keeps no texture coordinates: drawn in its main material's colour.
-                    uv = None
-                    sl = np.full(len(tris), int(np.bincount(of).argmax()), np.int32) if of is not None and len(of) else None
+                    body = lib.read(p.mesh)
+                    own = game_lighter(body)
+                    if own is not None:
+                        # The game's own coarser level: the same corners, so the same texture coordinates.
+                        counts["simplified_meshes"] += 1
+                        pos, tris, lod_of = own
+                        sl = lod_of if of is not None else None
+                    elif paint is not None and of is not None and any(
+                            paint.cut(mats[s]) for s in np.unique(of).tolist() if s < len(mats)):
+                        # A cut-out (leaves, debris, a decal's outline) simplified would be a solid sheet in one
+                        # colour where the game draws a few leaves or scraps: kept as it is.
+                        counts["kept_cut_out"] = counts.get("kept_cut_out", 0) + 1
+                    else:
+                        counts["simplified_meshes"] += 1
+                        pos, tris = simplify(pos, tris)
+                        # The simplified shape keeps no texture coordinates: drawn in its main material's colour.
+                        uv = None
+                        sl = np.full(len(tris), int(np.bincount(of).argmax()), np.int32) if of is not None and len(of) else None
                 # A mesh's levels of detail share one pool of corners: only those of the level drawn go in.
                 used, tris = np.unique(tris, return_inverse=True)
                 pos, tris = pos[used], tris.reshape(-1, 3)
