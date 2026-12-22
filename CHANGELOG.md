@@ -6,8 +6,8 @@
   backwards and left and right were exchanged. A table's axes (`flipY`), a level's points (`(x, z, -y)`) and a site's position
   are right now and say so with `"frame": "right-handed"`. A table's columns are the same as before. Needs 3DHeat 0.3.0,
   which knows the mark; it turns what older versions wrote as it loads it, so old and new matches and levels go together
-  and nothing has to be converted again.
-- A pre-release on purpose: 3DHeat 0.2.0 and older only look at the latest full release, and must keep 0.17.0.
+  and nothing has to be converted again. The instanced props of `--detail instanced` (0.18.0) are written in the same frame.
+- A pre-release on purpose: 3DHeat 0.2.0 and older only look at the latest full release, and keep the latest full release before it.
 - Maps extracted before 0.16.1 are offered for extraction again: since then walls the game never draws are left out,
   openings are open and glass is glass.
 

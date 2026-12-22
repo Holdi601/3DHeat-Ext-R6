@@ -189,8 +189,8 @@ def instanced_prop(lib: level.Library, p: level.Placed, m: tuple[np.ndarray, np.
 
 
 def kind_shapes(body: bytes, finest: tuple[np.ndarray, np.ndarray]) -> tuple[list, list]:
-    """A mesh's shapes finest first, each compacted to the corners it uses and put in the viewer's frame ((x, z, y),
-    faces turned for the swap): the game's levels of detail, each with fewer triangles than the one before; a mesh
+    """A mesh's shapes finest first, each compacted to the corners it uses and put in the viewer's frame ((x, z, -y),
+    `glb.viewer`, a turn, so the faces keep their winding): the game's levels of detail, each with fewer triangles than the one before; a mesh
     with one level and more than PROP_TRIANGLES gets `simplify`'s shape as its coarser one. Returns (shapes,
     their names)."""
     levels_of = [(finest, "lod0")]
@@ -206,8 +206,7 @@ def kind_shapes(body: bytes, finest: tuple[np.ndarray, np.ndarray]) -> tuple[lis
     shapes, names = [], []
     for (pos, tris), label in levels_of:
         used, local = np.unique(np.asarray(tris), return_inverse=True)
-        shapes.append((np.asarray(pos)[used][:, [0, 2, 1]].astype(np.float32),
-                       local.reshape(-1, 3)[:, [0, 2, 1]].astype(np.int64)))
+        shapes.append((glb.viewer(np.asarray(pos)[used]).astype(np.float32), local.reshape(-1, 3).astype(np.int64)))
         names.append(label)
     return shapes, names
 
@@ -400,7 +399,7 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
                 cut = None
         if detail == "instanced" and cut is None and not plate and p.mesh not in panes \
                 and instanced_prop(lib, p, m, diag, sheets, chained):
-            instanced.setdefault(p.mesh, []).append(SWAP @ p.matrix.T @ SWAP)
+            instanced.setdefault(p.mesh, []).append(glb.TURN @ p.matrix.T @ glb.TURN.T)
             counts["triangles_before_simplifying"] += len(m[1])
             counts["placements"] += 1
             continue

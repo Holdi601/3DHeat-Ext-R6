@@ -173,5 +173,6 @@ def test_a_dense_prop_of_one_level_steps_down_to_a_simplified_shape():
     assert len(finest[1]) > mapexport.PROP_TRIANGLES
     shapes, names = mapexport.kind_shapes(body, finest)
     assert names == ["lod0", "simplified"] and len(shapes[1][1]) < len(shapes[0][1])
-    # In the viewer's frame: (x, z, y).
+    # In the viewer's frame: (x, z, -y), turned, not mirrored.
     assert np.allclose(shapes[0][0][:, 1].max(), np.asarray(finest[0])[:, 2].max())
+    assert np.allclose(shapes[0][0][:, 2].min(), -np.asarray(finest[0])[:, 1].max())

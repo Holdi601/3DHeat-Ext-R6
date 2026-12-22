@@ -17,9 +17,9 @@ pixels on a 1080-pixel-high, 60-degree view, taking the mesh's diagonal as its s
 So a big plain mesh keeps its finest shape far out, a small dense one steps down close by; every level ends past the
 one before it, as each has fewer triangles.
 
-Frames: a level stores each placed mesh as the viewer draws the replays, (x, z, y) (`mapexport.SWAP`), which mirrors,
-so the shapes' faces are turned. A placement is A = (SWAP M^T SWAP)[:3, :3] with translation (SWAP M^T SWAP)[:3, 3]
-(M the entity's row-vector matrix). One the game mirrors (det A < 0) cannot be an instance of that shape with a
+Frames: a level stores each placed mesh as the viewer draws the replays, (x, z, -y) (`glb.TURN`), a turn without a
+mirror, so the shapes' faces keep their winding. A placement is A = (TURN M^T TURN^T)[:3, :3] with translation
+(TURN M^T TURN^T)[:3, 3] (M the entity's row-vector matrix). One the game mirrors (det A < 0) cannot be an instance of that shape with a
 positive determinant: it goes to a kind of its own whose shapes are mirrored once more along x (G = diag(-1, 1, 1)),
 placed by A G. Each placement's exact rows are written as `_ROW0`.. `_ROW2` where a rotation and a size along the
 mesh's axes (glTF's translation, rotation, scale) do not say it exactly.
@@ -116,8 +116,8 @@ def nearest_trs(a: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 def make_kinds(name: str, shapes: list, levels: list, distances: list, nodes: np.ndarray,
                extras: dict) -> tuple[list[Kind], int]:
-    """The kinds of one mesh: `shapes` in the glb frame (positions (x, z, y), faces turned for the swap), finest
-    first; `nodes` (n, 4, 4) each placement's column-vector matrix in the glb frame (`SWAP @ M.T @ SWAP`). Returns
+    """The kinds of one mesh: `shapes` in the glb frame (positions (x, z, -y), faces as the game winds them), finest
+    first; `nodes` (n, 4, 4) each placement's column-vector matrix in the glb frame (`TURN @ M.T @ TURN.T`). Returns
     the kinds and the placements left out (not finite, flat)."""
     nodes = np.asarray(nodes, np.float64)
     a, t = nodes[:, :3, :3], nodes[:, :3, 3]
