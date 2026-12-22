@@ -22,11 +22,21 @@ DESC_RED, DESC_BLUE, DESC_MASK = 0x5E00000070, 0x5E00000071, 0x5E00000072
 DATA_RED, DATA_BLUE, DATA_MASK = 0x5E00000080, 0x5E00000081, 0x5E00000082
 PREFAB_LOOK = 0x5E00000024
 MAT_HAIR, MAT_HAIR_SHARED = 0x5E00000053, 0x5E00000054
+MAT_CARDS, MAT_VISOR, MAT_FILM = 0x5E00000055, 0x5E00000056, 0x5E00000057
+CARDS_SHADER = 0x55B93242F6
+STUB_CARDS, DESC_CARDS, DATA_CARDS = 0x5E00000064, 0x5E00000073, 0x5E00000083
 
 
 def _bc1(rgb565: int, w: int, h: int) -> bytes:
     """A BC1 image of one colour (every texel takes the first endpoint)."""
     return struct.pack("<HHI", rgb565, rgb565, 0) * (max(1, w // 4) * max(1, h // 4))
+
+
+def _bc3(rgb565: int, w: int, h: int) -> bytes:
+    """A BC3 image of one colour, each block's first half opaque and its second half clear (strands and gaps)."""
+    clear = sum(1 << (3 * i) for i in range(8, 16))  # alpha index 1 (the second endpoint, 0) for texels 8..15
+    alpha = struct.pack("<BB", 255, 0) + clear.to_bytes(6, "little")
+    return (alpha + struct.pack("<HHI", rgb565, rgb565, 0)) * (max(1, w // 4) * max(1, h // 4))
 
 
 def _data(rid: int, pixels: bytes) -> bytes:
@@ -73,8 +83,8 @@ def _no_oodle(data: bytes, size: int) -> bytes:
     raise AssertionError("nothing here is packed")
 
 
-#: Red and blue in RGB565.
-RED, BLUE = 0xF800, 0x001F
+#: Red, blue and a mid grey in RGB565.
+RED, BLUE, GREY = 0xF800, 0x001F, 0x8410
 
 
 def test_bank_entries_with_long_records(tmp_path):
@@ -211,6 +221,15 @@ def _cache_and_game(tmp_path):
         (MAT_HAIR, level.MATERIAL, _material(MAT_HAIR, [models.HAIR_SHADER, STUB_BLUE, STUB_MASKS])),
         (MAT_HAIR_SHARED, level.MATERIAL, _material(MAT_HAIR_SHARED, [models.HAIR_SHADER, STUB_BLUE])),
         (models.HAIR_SHADER, level.SHADER, _resource(level.SHADER, models.HAIR_SHADER, b"")),
+        # Hair cards on a BC3 map whose alpha is the strands' outline, with a white first dye; glass with a colour
+        # map; a film naming no map at all.
+        (MAT_CARDS, level.MATERIAL, _material(MAT_CARDS, [CARDS_SHADER, STUB_CARDS], [(1.0, 1.0, 1.0)] * 3)),
+        (MAT_VISOR, level.MATERIAL, _material(MAT_VISOR, [models.GLASS_SHADER, STUB_BLUE])),
+        (MAT_FILM, level.MATERIAL, _material(MAT_FILM, [])),
+        (CARDS_SHADER, level.SHADER, _resource(level.SHADER, CARDS_SHADER, b"")),
+        (models.GLASS_SHADER, level.SHADER, _resource(level.SHADER, models.GLASS_SHADER, b"")),
+        (STUB_CARDS, textures.STUB, _stub(STUB_CARDS, textures.COLOUR, DESC_CARDS)),
+        (DESC_CARDS, textures.DESCRIPTOR, _descriptor(DESC_CARDS, 0, 5, 8, 8, [DATA_CARDS])),
         (STUB_MASKS, textures.STUB, _stub(STUB_MASKS, textures.MASKS, DESC_MASK)),
         (STUB_RED, textures.STUB, _stub(STUB_RED, textures.COLOUR, DESC_RED)),
         (STUB_BLUE, textures.STUB, _stub(STUB_BLUE, textures.COLOUR, DESC_BLUE)),
@@ -231,7 +250,8 @@ def _cache_and_game(tmp_path):
     game.mkdir()
     _bank(game / "x_bnk_textures0.forge", [(DATA_RED, _data(DATA_RED, _bc1(RED, 8, 8))),
                                            (DATA_BLUE, _data(DATA_BLUE, _bc1(BLUE, 8, 8))),
-                                           (DATA_MASK, _data(DATA_MASK, _bc1(0, 8, 8)))])
+                                           (DATA_MASK, _data(DATA_MASK, _bc1(0, 8, 8))),
+                                           (DATA_CARDS, _data(DATA_CARDS, _bc3(GREY, 8, 8)))])
     return root, game
 
 
@@ -290,3 +310,50 @@ def test_cut_out_material():
     m = w.textured("hair", w.image(b"png", "image/png"), cutout=True)
     assert w.materials[m]["alphaMode"] == "MASK" and w.materials[m]["doubleSided"] is True
     assert textures.CUTOUT == {4} and textures.FORMATS[4] == (2, 16)  # BC2: its alpha cuts the strands out
+
+
+def test_hair_cards_are_cut_out_and_never_dyed_by_their_alpha(tmp_path):
+    # Drawn whole with the alpha taken as the first dye's weight, the gaps between the strands showed as light specks.
+    from io import BytesIO
+
+    from PIL import Image
+
+    root, game = _cache_and_game(tmp_path)
+    lib = level.Library(root, kinds=models.KINDS)
+    banks = textures.Banks(game, _no_oodle, None)
+    paint = models.Painter(lib, banks)
+    data, mime, cutout = paint.image(MAT_CARDS)
+    assert mime == "image/png" and cutout and not paint.hair(MAT_CARDS)
+    px = np.asarray(Image.open(BytesIO(data)).convert("RGBA"))
+    assert set(np.unique(px[..., 3]).tolist()) == {0, 255}
+    kept = px[px[..., 3] == 255][:, :3]
+    assert np.allclose(kept, [132, 130, 132], atol=6)  # the map's grey, not dyed white
+    assert MAT_CARDS in paint.mean
+    # The same map on another shader stays a colour map whose alpha may place a dye.
+    assert textures.ALPHA == {4, 5} and models.HAIR_CARDS == {models.HAIR_SHADER, CARDS_SHADER}
+    banks.close()
+
+
+def test_glass_and_films_are_see_through(tmp_path):
+    root, game = _cache_and_game(tmp_path)
+    lib = level.Library(root, kinds=models.KINDS)
+    banks = textures.Banks(game, _no_oodle, None)
+    paint = models.Painter(lib, banks)
+    assert paint.glass(MAT_VISOR) and paint.glass(MAT_FILM) and not paint.glass(MAT_SKIN) and not paint.glass(MAT_CARDS)
+    # One part with three slots: skin, a visor with its map, a film with none.
+    pts = np.array(BOX_PTS, dtype=np.float32)
+    tris = np.array(SIDES[:6], dtype=np.uint32).reshape(-1, 3)
+    part = models.Part(mesh=1, wrapper=2, lods=[(pts, tris)], top=1.0, height=1.0,
+                       slots=[np.array([0, 0, 1, 1, 2, 2])], uvs=[np.array(BOX_UV, dtype=np.float32)],
+                       materials=[MAT_SKIN, MAT_VISOR, MAT_FILM])
+    w = glb.Writer()
+    mesh = models._part_mesh(w, "head", part, 0, paint, {})
+    mats = [w.materials[p["material"]] for p in w.meshes[mesh]["primitives"]]
+    assert "alphaMode" not in mats[0]
+    assert mats[1]["alphaMode"] == "BLEND" and mats[1]["extras"]["kind"] == "glass"
+    assert "baseColorTexture" in mats[1]["pbrMetallicRoughness"]
+    assert mats[1]["pbrMetallicRoughness"]["baseColorFactor"][3] == models.GLASS[3]
+    assert mats[2]["alphaMode"] == "BLEND" and mats[2]["extras"]["kind"] == "glass"
+    assert mats[2]["pbrMetallicRoughness"]["baseColorFactor"] == [*models.GLASS[:3], models.GLASS[3]]
+    assert not any(m["name"] == "untextured" for m in mats)  # no grey sheet over a face
+    banks.close()

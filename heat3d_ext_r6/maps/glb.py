@@ -58,13 +58,26 @@ class Writer:
         self.textures.append({"source": len(self.images) - 1, "sampler": 0})
         return len(self.textures) - 1
 
-    def textured(self, name: str, texture: int, cutout: bool = False) -> int:
-        """A plain, rough material drawing a texture (`cutout`: its alpha cuts it out); returns its index."""
+    def textured(self, name: str, texture: int, cutout: bool = False, see_through: float | None = None) -> int:
+        """
+        A plain, rough material drawing a texture (`cutout`: its alpha cuts it out; `see_through`: glass of that
+        opacity); returns its index.
+        """
         m = {"name": name, "pbrMetallicRoughness": {
             "baseColorTexture": {"index": texture}, "metallicFactor": 0.0, "roughnessFactor": 1.0}}
-        if cutout:
+        if see_through is not None:
+            m["pbrMetallicRoughness"]["baseColorFactor"] = [1.0, 1.0, 1.0, float(see_through)]
+            m.update({"alphaMode": "BLEND", "doubleSided": True, "extras": {"kind": "glass"}})
+        elif cutout:
             m.update({"alphaMode": "MASK", "alphaCutoff": 0.5, "doubleSided": True})
         self.materials.append(m)
+        return len(self.materials) - 1
+
+    def see_through(self, name: str, colour: tuple[float, float, float], opacity: float) -> int:
+        """Glass of one colour (linear rgb) and opacity; returns its index."""
+        self.materials.append({"name": name, "alphaMode": "BLEND", "doubleSided": True, "extras": {"kind": "glass"},
+                               "pbrMetallicRoughness": {"baseColorFactor": [*map(float, colour), float(opacity)],
+                                                        "metallicFactor": 0.0, "roughnessFactor": 0.1}})
         return len(self.materials) - 1
 
     def plain(self, name: str, colour: tuple[float, float, float] = (0.6, 0.6, 0.6)) -> int:

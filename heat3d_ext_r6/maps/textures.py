@@ -47,6 +47,8 @@ PIXEL_MARK = bytes.fromhex("3d4b0cc3")
 FORMATS = {2: (1, 8), 3: (1, 8), 4: (2, 16), 5: (3, 16), 14: (4, 8)}
 #: Formats whose alpha is a cut-out (hair cards): BC2.
 CUTOUT = {4}
+#: Formats with an alpha channel (BC2, BC3): on a hair card's shader a cut-out too (`models.HAIR_CARDS`).
+ALPHA = {4, 5}
 #: Uses: a colour map; masks; a dye mask (red, green and blue: where each of the material's three dyes goes).
 COLOUR, MASKS, DYE_MASK = 0, 2, 7
 #: Index file the banks' resource places are kept in, beside the unpacked archives.

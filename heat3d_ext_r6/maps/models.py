@@ -535,6 +535,13 @@ def dyed(rgba: np.ndarray, colours: list[np.ndarray | None], mask: np.ndarray | 
 #: shares names no masks, and its first map is a sheet of eye and flow maps, not a colour: it is drawn in the
 #: colour of the part's hair (the mean of its cut-out strands).
 HAIR_SHADER = 0x3051C028
+#: The shaders of hair cards (the hair shader and the strands of some looks): the alpha of their colour map is the
+#: outline of the strands, never where a dye goes. Drawn whole, the light gaps between the strands showed as specks.
+HAIR_CARDS = {HAIR_SHADER, 0x55B93242F6}
+#: The glass shader: lenses, visors and goggles, see-through in the game.
+GLASS_SHADER = 0x3BD13B9E
+#: Glass drawn without a colour map (linear RGB, opacity): a faint dark tint.
+GLASS = (0.05, 0.06, 0.07, 0.3)
 #: Hair where a part has none to take its colour from (linear RGB): dark brown.
 HAIR = (0.03, 0.02, 0.012)
 
@@ -568,6 +575,21 @@ class Painter:
             return False
         maps = self.maps(material)
         return textures.COLOUR not in maps or textures.MASKS not in maps
+
+    def shader(self, material: int) -> int | None:
+        """A material's shader (the first it names), None where it is no material."""
+        if self.lib.kind(material) != level.MATERIAL:
+            return None
+        return next((v for _, v in level.refs(self.lib.read(material), self.lib.ids_of(level.SHADER))), None)
+
+    def glass(self, material: int) -> bool:
+        """
+        A see-through material: the glass shader's, and one naming no map at all (the films over eyes and lenses;
+        drawn solid they were grey sheets over faces).
+        """
+        if self.lib.kind(material) != level.MATERIAL:
+            return False
+        return self.shader(material) == GLASS_SHADER or not self.maps(material)
 
     def maps(self, material: int) -> dict[int, int]:
         """A material's descriptors by use (the first of each)."""
@@ -607,7 +629,7 @@ class Painter:
             try:
                 colour = maps[textures.COLOUR]
                 d = textures.describe(colour, self.lib.read(colour), self._known)
-                cutout = d.format in textures.CUTOUT
+                cutout = d.format in textures.CUTOUT or (d.format in textures.ALPHA and self.shader(material) in HAIR_CARDS)
                 rgba = self._decode(colour, True)
                 mask = self._decode(maps[textures.DYE_MASK], False, rgba.shape[:2]) if textures.DYE_MASK in maps else None
                 # A cut-out's alpha is its outline, never where a dye goes.
@@ -645,15 +667,20 @@ def _part_mesh(w: glb.Writer, part: str, p: Part, k: int, paint: Painter | None,
     for slot in np.unique(slots).tolist():
         mat = p.materials[slot] if slot < len(p.materials) else None
         img = images.get(mat)
+        glass = mat is not None and paint.glass(mat)
         if img:
             key = mat
         elif mat is not None and paint.hair(mat):
             key = ("hair", hair)
+        elif glass:
+            key = "glass"
         else:
             key = None
         if key not in made:
             if img:
-                made[key] = w.textured(f"{key:x}", w.image(img[0], img[1]), img[2])
+                made[key] = w.textured(f"{key:x}", w.image(img[0], img[1]), img[2], see_through=GLASS[3] if glass else None)
+            elif key == "glass":
+                made[key] = w.see_through("glass", GLASS[:3], GLASS[3])
             elif key is not None:
                 made[key] = w.plain("hair", hair)
             else:

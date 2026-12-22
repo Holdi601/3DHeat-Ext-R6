@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.2
+
+- Hair drawn as strands: the BC3 colour maps of hair cards are cut out by their alpha like the BC2 ones. Before, the
+  alpha was taken as where a dye goes and the card drawn whole, so light specks covered the hair.
+- Lenses, visors, goggles and the films over eyes are see-through glass (`alphaMode` BLEND, `extras.kind` "glass").
+  Before, those without a colour map were drawn as solid grey sheets over faces.
+
 ## 0.17.1
 
 - Operator models in their own colours: `models` reads the colour maps from the game's texture banks where they are
