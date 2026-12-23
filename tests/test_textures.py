@@ -433,3 +433,82 @@ def test_flat_hair_takes_the_colour_of_the_hair_cards(tmp_path):
     flat = next(m for m in w.materials if m["name"] == "hair")
     assert np.allclose(flat["pbrMetallicRoughness"]["baseColorFactor"][:3], paint.mean[MAT_CARDS], atol=1e-3)
     banks.close()
+
+
+def _bc3_opaque(rgb565: int, w: int, h: int) -> bytes:
+    """A BC3 image of one colour, opaque."""
+    block = struct.pack("<BB", 255, 255) + bytes(6) + struct.pack("<HHI", rgb565, rgb565, 0)
+    return block * (max(1, w // 4) * max(1, h // 4))
+
+
+def _bc5(x: int, y: int, w: int, h: int) -> bytes:
+    """A BC5 normal map of one direction: x in red, y in green."""
+    return (struct.pack("<BB", x, x) + bytes(6) + struct.pack("<BB", y, y) + bytes(6)) * (max(1, w // 4) * max(1, h // 4))
+
+
+def test_a_level_materials_surface_maps(tmp_path):
+    from io import BytesIO
+
+    from PIL import Image
+
+    from heat3d_ext_r6.maps import levelpaint, mapexport
+
+    # A rock: its colour map (BC3, opaque, 16 px), a normal map tilted to +x (BC5) and its masks (red: metal, green:
+    # gloss about half).
+    rock, sc, sn, sm, dc, dn, dm = (0x5E000000A0 + i for i in range(7))
+    xc, xn, xm = 0x5E000000B0, 0x5E000000B1, 0x5E000000B2
+    # And ground strewn with leaves: a cut-out (BC3, its alpha an outline) whose finer colour keeps its outline.
+    leaves, sl, dl, xl = 0x5E000000C0, 0x5E000000C1, 0x5E000000C2, 0x5E000000C3
+    resources = [
+        (leaves, level.MATERIAL, _material(leaves, [sl])),
+        (sl, textures.STUB, _stub(sl, textures.COLOUR, dl)),
+        (dl, textures.DESCRIPTOR, _descriptor(dl, 0, 5, 16, 16, [xl])),
+        (rock, level.MATERIAL, _material(rock, [sc, sn, sm])),
+        (sc, textures.STUB, _stub(sc, textures.COLOUR, dc)),
+        (sn, textures.STUB, _stub(sn, textures.NORMAL, dn)),
+        (sm, textures.STUB, _stub(sm, textures.MASKS, dm)),
+        (dc, textures.DESCRIPTOR, _descriptor(dc, 0, 5, 16, 16, [xc])),
+        (dn, textures.DESCRIPTOR, _descriptor(dn, 1, 6, 16, 16, [xn])),
+        (dm, textures.DESCRIPTOR, _descriptor(dm, 2, 2, 8, 8, [xm])),
+    ]
+    folder = tmp_path / "unpacked" / "datapc64"
+    folder.mkdir(parents=True)
+    entries = []
+    for i, (rid, kind, b) in enumerate(resources):
+        f = f"{i:04d}_{rid:016x}.bin"
+        (folder / f).write_bytes(b)
+        entries.append({"entry": f"{i:x}", "resources": [{"id": f"{rid:x}", "kind": f"{kind:08x}", "file": f}]})
+    (folder / "index.json").write_text(json.dumps({"archive": "datapc64.forge", "complete": True, "entries": entries}))
+    game = tmp_path / "game"
+    game.mkdir()
+    _bank(game / "x_bnk_textures0.forge", [(xc, _data(xc, _bc3_opaque(GREY, 16, 16))),
+                                           (xn, _data(xn, _bc5(220, 128, 16, 16))),
+                                           (xm, _data(xm, _bc1(0xFC00, 8, 8))),
+                                           (xl, _data(xl, _bc3(GREY, 16, 16)))])
+    banks = textures.Banks(game, _no_oodle, None)
+    paint = levelpaint.LevelPaint(level.Library(tmp_path / "unpacked", kinds=mapexport.LEVEL_KINDS), banks, size=8)
+    w = glb.Writer()
+    assert paint.material(w, rock) is not None
+    sw = glb.Writer()
+    m = sw.materials[paint.surfaces(sw, rock, macro=True)]
+    assert paint.material(w, leaves) is not None and paint.cut(leaves)
+    cut = sw.materials[paint.surfaces(sw, leaves, macro=True)]
+    banks.close()
+    assert sw.images[sw.textures[cut["pbrMetallicRoughness"]["baseColorTexture"]["index"]]["source"]]["mimeType"] == "image/png"
+    assert m["name"] == f"{rock:x}"
+
+    def px(index):
+        return np.asarray(Image.open(BytesIO(bytes(sw.blob[sw.views[sw.images[index]["bufferView"]]["byteOffset"]:][
+            :sw.views[sw.images[index]["bufferView"]]["byteLength"]]))).convert("RGB")).reshape(-1, 3).mean(0)
+
+    # The normal leans to +x and keeps facing out (its z made again); metal 255, roughness about half; the rock's
+    # colour finer than the level's 8 px.
+    n = px(sw.textures[m["normalTexture"]["index"]]["source"])
+    assert n[0] > 200 and abs(n[1] - 128) < 6 and n[2] > 160
+    mr = px(sw.textures[m["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"]]["source"])
+    assert mr[2] > 245 and 100 < mr[1] < 150
+    fine = sw.images[sw.textures[m["pbrMetallicRoughness"]["baseColorTexture"]["index"]]["source"]]
+    assert fine["mimeType"] == "image/jpeg"
+    # Not a large surface: no finer colour.
+    again = glb.Writer()
+    assert "baseColorTexture" not in again.materials[paint.surfaces(again, rock)]["pbrMetallicRoughness"]

@@ -478,7 +478,10 @@ reader gives a mark's `surface`, and the map version by the same world id.
   game's own coarser level with its texture, else simplified in its main
   material's mean colour (a cut-out prop is never simplified); soft walls'
   and floors' faces, which have no texture coordinates, are projected flat at
-  the density their colour map has elsewhere in the level. `--no-textures` writes the levels untextured, as
+  the density their colour map has elsewhere in the level. Beside each level,
+  `r6_<Map>.surfaces.glb` holds the materials' normal and metal/roughness maps
+  and the large surfaces' colour maps at a finer size, for the viewer's finest
+  level detail (`--no-surfaces` leaves it out). `--no-textures` writes the levels untextured, as
   before; the `.json` says how many materials were textured (`textures`).
 
 ### Oodle

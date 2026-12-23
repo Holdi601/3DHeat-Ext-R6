@@ -81,7 +81,7 @@ for your personal analysis: do not share or redistribute them.
 usage: heat3d-r6-maps map [-h] [--all] [--out OUT] [--oodle OODLE] [--game GAME]
                           [--cache CACHE] [--unpacked UNPACKED] [--force] [--list]
                           [--detail {props,instanced,full}] [--full] [--no-textures]
-                          [--texture-size TEXTURE_SIZE]
+                          [--texture-size TEXTURE_SIZE] [--no-surfaces]
                           [maps ...]
 
 heat3d-r6-maps map: your own Siege installation's maps as 3D levels for the
@@ -150,6 +150,9 @@ options:
                         the texture banks
   --texture-size TEXTURE_SIZE
                         largest side of a level's colour maps (default 512)
+  --no-surfaces         no <map>.surfaces.glb beside each level (its normal and
+                        metal/roughness maps and the large surfaces' finer colour, for
+                        the viewer's finest level detail)
 ```
 
 ## `heat3d-r6-maps unpack`

@@ -28,6 +28,11 @@
 - Two-layer materials (concrete with mud, plaster with grime) draw their second layer where their vertices say: each
   vertex's share is written as `_LAYER_WEIGHTS` with the material's two layers in `extras.layers`, which 3DHeat mixes
   per pixel. Single-layer materials are drawn as the game's greyscale maps are, without a tint.
+- A second file beside each level, `r6_<Map>.surfaces.glb`, for the viewer's finest level detail only: each
+  material's normal map (the game's two-channel BC5 maps, now read, with their z made again) and its metal and
+  roughness (the game's mask map: red metal, green gloss), and the colour maps of large surfaces whose texture runs
+  over many metres (rock faces, terrain: under 0.1 repeats a metre) at up to 2048 in place of 512. Named as the
+  level's materials; the level file itself is unchanged. `--no-surfaces` leaves it out.
 - Small props with 36- and 40-byte vertices (float positions) are read right: they were kilometres across and left
   out as too far away, now they stand where they are, textured.
 - Glass keeps its own material in a level that has others (it took the first material of the file).

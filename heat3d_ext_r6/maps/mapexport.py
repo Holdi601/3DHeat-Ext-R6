@@ -284,7 +284,7 @@ def world_of(folder: str | Path) -> int | None:
 
 
 def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, archive_key: str,
-          detail: str = DEFAULT_DETAIL, paint: "levelpaint.LevelPaint | None" = None) -> dict:
+          detail: str = DEFAULT_DETAIL, paint: "levelpaint.LevelPaint | None" = None, surfaces: bool = True) -> dict:
     """
     One map's level: `<out>/r6_<Map>.glb` and `.json`; returns the summary.
 
@@ -299,7 +299,9 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
 
     `paint` (`levelpaint.LevelPaint`): the surfaces drawn with their materials' colour maps, by the meshes' own
     texture coordinates; a simplified prop takes its main material's mean colour. Without it the level is
-    untextured, as before.
+    untextured, as before. With `paint` and `surfaces`, `<out>/r6_<Map>.surfaces.glb` beside it: the materials'
+    normal and metal/roughness maps and the large surfaces' colour maps at a finer size (`LevelPaint.surfaces`), named
+    as the level's materials, for the viewer's finest level detail only.
     """
     folder = Path(folder)
     out = Path(out)
@@ -592,6 +594,22 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
     size = w.write(out / f"{stem}.glb", extras={"heat3d": {"game": "r6siege", "map": name, "world_id": world,
                                                                      "archive": archive_key, "frame": glb.FRAME}})
     info["bytes"] = size
+    if paint is not None and surfaces:
+        sw = glb.Writer()
+        macro = 0
+        # The materials drawn with their colour maps (the paint also keeps its plain colours there, by other keys).
+        for material in sorted(m for m, made in paint._made.items() if isinstance(m, int) and made is not None):
+            colour = paint.colour_of(material)
+            large = colour in density and float(np.median(density[colour])) < levelpaint.MACRO_DENSITY
+            got = paint.surfaces(sw, material, large)
+            macro += int(got is not None and "baseColorTexture" in sw.materials[got]["pbrMetallicRoughness"])
+        info["surfaces"] = {
+            "file": f"{stem}.surfaces.glb", "materials": len(sw.materials), "finer_colour": macro,
+            "normal": sum("normalTexture" in m for m in sw.materials),
+            "metal_roughness": sum("metallicRoughnessTexture" in m["pbrMetallicRoughness"] for m in sw.materials),
+            "bytes": sw.write(out / f"{stem}.surfaces.glb", extras={"heat3d": {
+                "game": "r6siege", "map": name, "surfaces_of": f"{stem}.glb", "detail": "full"}}),
+        }
     info["seconds"] = round(time.time() - t0, 1)
     (out / f"{stem}.json").write_text(json.dumps(info, indent=1), encoding="utf-8")
     return info
@@ -642,6 +660,9 @@ def main(argv: list[str]) -> int:
                     help="untextured levels (as before 0.20.0): no colour maps read from the texture banks")
     ap.add_argument("--texture-size", type=int, default=levelpaint.SIZE,
                     help=f"largest side of a level's colour maps (default {levelpaint.SIZE})")
+    ap.add_argument("--no-surfaces", action="store_true",
+                    help="no <map>.surfaces.glb beside each level (its normal and metal/roughness maps and the large "
+                         "surfaces' finer colour, for the viewer's finest level detail)")
     args = ap.parse_args(argv)
 
     if args.unpacked:
@@ -716,11 +737,13 @@ def main(argv: list[str]) -> int:
             continue
         try:
             info = build(lib, d, name, out, key, detail="full" if args.full else args.detail,
-                         paint=paint.fresh() if paint else None)
+                         paint=paint.fresh() if paint else None, surfaces=not args.no_surfaces)
             built += 1
             _log(out, f"built {name}: {info['placements']:,} placements, {info['ground_triangles']:,} ground and "
                       f"{info['structure_triangles']:,} structure triangles, {info['breakable_parts']} breakables, "
-                      f"{info['bytes'] / 1e6:.0f} MB in {info['seconds']} s")
+                      f"{info['bytes'] / 1e6:.0f} MB"
+                      + (f" (+{info['surfaces']['bytes'] / 1e6:.0f} MB surfaces)" if info.get("surfaces") else "")
+                      + f" in {info['seconds']} s")
         except Exception as e:  # one map failing must not stop the others
             failed += 1
             _log(out, f"FAILED {name}: {type(e).__name__}: {e}")

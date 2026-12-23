@@ -6,6 +6,7 @@ import json
 import struct
 
 import numpy as np
+import pytest
 
 from heat3d_ext_r6.maps import glb, level, levelpaint, mapexport
 
@@ -112,6 +113,20 @@ class _Paint:
 
     def colour_of(self, material):
         return material if material in self.ids else None
+
+    #: Materials with surface maps (`LevelPaint.surfaces`), and the large ones asked for a finer colour.
+    surfaced: set[int] = set()
+
+    def surfaces(self, w, material, macro=False):
+        if material not in self.surfaced:
+            return None
+        self.asked = getattr(self, "asked", {}) | {material: macro}
+        pbr = {"metallicRoughnessTexture": {"index": w.image(b"mr", "image/jpeg")}}
+        if macro:
+            pbr["baseColorTexture"] = {"index": w.image(b"fine", "image/jpeg")}
+        w.materials.append({"name": f"{material:x}", "pbrMetallicRoughness": pbr,
+                            "normalTexture": {"index": w.image(b"normal", "image/jpeg")}})
+        return len(w.materials) - 1
 
     def blends(self, material):
         return material in self.layered
@@ -352,6 +367,50 @@ def test_a_windows_pane_is_glass(tmp_path):
         prims = [p for m in doc["meshes"] for p in m["primitives"]]
         assert info["glass_triangles"] == 2
         assert prims and all(doc["materials"][p["material"]]["alphaMode"] == "BLEND" for p in prims)
+
+
+@pytest.mark.parametrize("uv, large", [(UV, False), ([(0, 0), (0.1, 0), (0.1, 0.1), (0, 0.1)], True)])
+def test_the_surface_maps_go_in_a_file_of_their_own(tmp_path, uv, large):
+    # The level of test_level_drawn_with_its_materials, its brick with surface maps: written beside the level, named as
+    # the level's material, the level itself unchanged. A wall repeating every metre or so is no large surface; one whose
+    # texture runs 25 m is (a rock face): its colour map goes there finer too.
+    root = tmp_path / "unpacked"
+    brick = 0x500401
+    _write(root / "datapc64_merged_bnk_mesh", "datapc64_merged_bnk_mesh.forge", [
+        (0x500101, level.MESH, _mesh(0x500101, QUAD, uv, [([(0, 1, 2), (0, 2, 3)], 0)])),
+    ])
+    _write(root / "datapc64_pvp04_clubhouse_mod", "datapc64_pvp04_clubhouse_mod.forge", [
+        (WORLD_ID, level.WORLD, _resource(level.WORLD, WORLD_ID, b"\x00" * 16)),
+        (0x500201, level.WRAPPER, _resource(level.WRAPPER, 0x500201, struct.pack("<QIQ", 0x500101, 1, brick))),
+        (0x500301, level.ENTITY, _entity(0x500301, 0x500201)),
+        (brick, level.MATERIAL, _resource(level.MATERIAL, brick, b"\x00" * 12)),
+    ])
+    lib = level.Library(root, kinds=mapexport.LEVEL_KINDS)
+    paint = _Paint({brick})
+    paint.surfaced = {brick}
+    paint._made[("mean", brick)] = None  # a plain colour, as `LevelPaint` keeps them beside the textured materials
+    info = mapexport.build(lib, root / "datapc64_pvp04_clubhouse_mod", "Clubhouse", tmp_path / "levels",
+                           "pvp04_clubhouse", paint=paint)
+    assert info["surfaces"]["materials"] == 1 and info["surfaces"]["normal"] == 1 and paint.asked == {brick: large}
+    assert info["surfaces"]["finer_colour"] == int(large)
+    doc, _ = glb.read(tmp_path / "levels" / "r6_Clubhouse.surfaces.glb")
+    assert [m["name"] for m in doc["materials"]] == [f"{brick:x}"] and "meshes" not in doc or not doc["meshes"]
+    assert doc["asset"]["extras"]["heat3d"]["surfaces_of"] == "r6_Clubhouse.glb"
+    main, _ = glb.read(tmp_path / "levels" / "r6_Clubhouse.glb")
+    assert all("normalTexture" not in m for m in main["materials"])
+    # Without: no file.
+    info = mapexport.build(lib, root / "datapc64_pvp04_clubhouse_mod", "Clubhouse", tmp_path / "plain",
+                           "pvp04_clubhouse", paint=_Paint({brick}), surfaces=False)
+    assert "surfaces" not in info and not (tmp_path / "plain" / "r6_Clubhouse.surfaces.glb").exists()
+
+
+def test_normal_and_metal_roughness_maps_as_gltf_draws_them():
+    # A flat texel (128, 128) faces straight out; a tilted one keeps its x and y and has its z made again.
+    n = levelpaint.normal_map(np.array([[[128, 128, 0], [255, 128, 0]]], np.uint8))
+    assert n[0, 0].tolist() == [128, 128, 255] and n[0, 1, 0] == 255 and n[0, 1, 2] < 140
+    # Metal (red 255) and gloss (green) in, glTF's roughness (green) and metal (blue) out.
+    mr = levelpaint.metal_roughness(np.array([[[255, 200, 255], [0, 30, 255]]], np.uint8))
+    assert mr[0, 0].tolist() == [255, 55, 255] and mr[0, 1].tolist() == [255, 225, 0]
 
 
 def test_planar_coordinates_of_a_floor_and_a_wall():

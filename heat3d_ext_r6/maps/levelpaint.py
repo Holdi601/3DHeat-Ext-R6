@@ -4,9 +4,11 @@ A level's textures: each material's colour map from the game's texture banks
 in the level once per material and drawn with the mesh's own texture
 coordinates (`level.texcoords`), repeating where they run past 0..1.
 
-Only the first colour map a material names is used: the game blends some
-surfaces from several layers and lights them with maps of its own; the level
-shows the base colour of each surface, not the game's lighting. A material
+A material's first colour map is drawn, and a two-layer material's second by
+its vertices' weights. The maps the game lights a surface with (`surfaces`:
+normal, metal and gloss) and the large surfaces' colour at a finer size go in
+a second file beside the level, which the viewer reads only at its finest
+level detail. A material
 naming no colour map stays untextured. A colour map whose alpha is an outline
 (`cut_out`: ivy, leaf cards, fences, leaves strewn on a roof) is drawn cut out
 by it; an alpha that is a blend mask or a height is left out.
@@ -28,6 +30,13 @@ from . import glb, level, models, textures
 SIZE = 512
 #: JPEG quality of the opaque maps.
 QUALITY = 85
+#: The surface maps' side (`LevelPaint.surfaces`), and the largest a colour map is written at again there where its
+#: texture runs over many metres (fewer than `MACRO_DENSITY` repeats a metre: rock faces, terrain).
+SURFACE_SIZE = 512
+MACRO_SIZE = 2048
+MACRO_DENSITY = 0.1
+#: JPEG quality of the surface maps.
+SURFACE_QUALITY = 90
 #: Pixel formats whose alpha may cut a surface out: BC1 with its one-bit alpha (format 3: ivy, fences, grilles), BC2,
 #: and BC3, whose alpha is as often a blend mask or a height (bricks' mortar, a second layer's reach) as an outline.
 CUT_FORMATS = frozenset({3, 4, 5})
@@ -177,10 +186,99 @@ class LevelPaint:
                         {"slot": 1, "uv": SAME_UV, "texture": w.image(buf.getvalue(), "image/jpeg")}]}
         return self._made[material]
 
+    def _surface_pixels(self, material: int, macro: bool):
+        """(normal map, metal/roughness map, finer colour map) as glTF draws them, each None where there is none."""
+        from PIL import Image
+
+        maps = self._painter.maps(material)
+        out = []
+        for use in (textures.NORMAL, textures.MASKS):
+            px = None
+            if use in maps:
+                try:
+                    d = textures.describe(maps[use], self.lib.read(maps[use]), self._known)
+                    px = textures.colour_map(d, self.banks, SURFACE_SIZE, False)[..., :3]
+                except (textures.TextureError, ValueError, KeyError, OSError, struct.error):
+                    px = None
+            if px is not None and max(px.shape[:2]) > SURFACE_SIZE:
+                k = SURFACE_SIZE / max(px.shape[:2])
+                px = np.asarray(Image.fromarray(px).resize((max(1, round(px.shape[1] * k)), max(1, round(px.shape[0] * k))),
+                                                           Image.BILINEAR))
+            out.append(None if px is None else normal_map(px) if use == textures.NORMAL else metal_roughness(px))
+        colour = None
+        if macro and textures.COLOUR in maps:
+            try:
+                d = textures.describe(maps[textures.COLOUR], self.lib.read(maps[textures.COLOUR]), self._known)
+                if max(d.width, d.height) > self.size:
+                    cut = self.cut(material)
+                    colour = textures.colour_map(d, self.banks, MACRO_SIZE, cut)
+                    colour = colour if cut and colour.shape[-1] == 4 else colour[..., :3]
+                    if max(colour.shape[:2]) <= self.size:
+                        colour = None
+            except (textures.TextureError, ValueError, KeyError, OSError, struct.error):
+                colour = None
+        out.append(colour)
+        return out
+
+    def surfaces(self, w: glb.Writer, material: int, macro: bool = False) -> int | None:
+        """
+        In `w`, the level's surface file: a material named as `material`'s in the level, with its normal map
+        (`normalTexture`), its metal and roughness (`metallicRoughnessTexture`) and, with `macro`, its colour map at
+        up to `MACRO_SIZE` (`baseColorTexture`, in place of the level's); None where it has none of them.
+        """
+        if material < level.BUILT_IN or self._encode(material) is None:
+            return None
+        key = ("s", material, macro)
+        if key not in self._encoded:  # type: ignore[comparison-overlap]
+            from PIL import Image
+
+            got = []
+            for px in self._surface_pixels(material, macro):
+                if px is None:
+                    got.append(None)
+                    continue
+                buf = BytesIO()
+                if px.shape[-1] == 4:  # a cut-out's colour, its outline kept
+                    Image.fromarray(np.ascontiguousarray(px)).save(buf, "PNG", optimize=True)
+                    got.append((buf.getvalue(), "image/png"))
+                else:
+                    Image.fromarray(np.ascontiguousarray(px)).save(buf, "JPEG", quality=SURFACE_QUALITY)
+                    got.append((buf.getvalue(), "image/jpeg"))
+            self._encoded[key] = got  # type: ignore[index]
+        normal, mr, colour = self._encoded[key]  # type: ignore[index]
+        if normal is None and mr is None and colour is None:
+            return None
+        pbr: dict = {"metallicFactor": 1.0 if mr is not None else 0.0, "roughnessFactor": 1.0}
+        m: dict = {"name": f"{material:x}", "pbrMetallicRoughness": pbr}
+        if colour is not None:
+            pbr["baseColorTexture"] = {"index": w.image(*colour)}
+        if mr is not None:
+            pbr["metallicRoughnessTexture"] = {"index": w.image(*mr)}
+        if normal is not None:
+            m["normalTexture"] = {"index": w.image(*normal)}
+        w.materials.append(m)
+        return len(w.materials) - 1
+
     def mean(self, w: glb.Writer, material: int) -> tuple[float, float, float] | None:
         """A material's colour map's mean colour (linear RGB), for a shape drawn without its texture."""
         got = self._encode(material)
         return got[3] if got else None
+
+
+def normal_map(px: np.ndarray) -> np.ndarray:
+    """A two-channel normal map (x in red, y in green, +y up as glTF's) with its z made again: RGB, 128 flat."""
+    xy = px[..., :2].astype(np.float32) / 255 * 2 - 1
+    z = np.sqrt(np.clip(1 - (xy ** 2).sum(-1), 0, 1))
+    return np.round((np.dstack([xy, z]) + 1) / 2 * 255).astype(np.uint8)
+
+
+def metal_roughness(px: np.ndarray) -> np.ndarray:
+    """The game's mask map (red: metal, 0 or 255; green: gloss) as glTF's metal/roughness map (green: roughness,
+    blue: metal)."""
+    out = np.full(px.shape[:2] + (3,), 255, np.uint8)
+    out[..., 1] = 255 - px[..., 1]
+    out[..., 2] = px[..., 0]
+    return out
 
 
 def pieces(paint: LevelPaint, w: glb.Writer, tris: np.ndarray, slots: np.ndarray,
