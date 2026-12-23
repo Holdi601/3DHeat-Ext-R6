@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import struct
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,14 @@ from heat3d_ext_r6 import standalone_spec
 from heat3d_ext_r6.app import entry, update
 from heat3d_ext_r6.app import spec as app_spec
 from heat3d_ext_r6.maps import mapexport
+
+
+def glb(payload: bytes = b"") -> bytes:
+    """A whole glTF 2.0 binary carrying `payload` (the app refuses an empty or broken .glb)."""
+    js = b'{"asset":{"version":"2.0"}}' + b" " * 1
+    b = payload + b"\0" * (-len(payload) % 4)
+    body = struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(b), 0x004E4942) + b
+    return struct.pack("<4sII", b"glTF", 2, 12 + len(body)) + body
 
 
 @pytest.fixture(autouse=True)
@@ -60,8 +69,8 @@ def test_install_that_gains_a_map(tmp_path, monkeypatch, capsys):
         assert argv[argv.index("--oodle") + 1] == str(game / "oo2core_9_win64.dll")
         name = mapexport.ARCHIVE_MAPS[key]
         out.mkdir(parents=True, exist_ok=True)
-        for ext in (".glb", ".json"):
-            (out / (mapexport.file_stem(name) + ext)).write_bytes(b"x")
+        (out / (mapexport.file_stem(name) + ".glb")).write_bytes(glb(b"x"))
+        (out / (mapexport.file_stem(name) + ".json")).write_bytes(b"x")
         calls.append(key)
         return 0
 
@@ -104,8 +113,8 @@ def test_the_old_maps_programs_folder_and_levels_carry_over(tmp_path, capsys):
 
     m = manifest.Manifest(out, "heat3d-r6-maps")
     bank = next(x for x in standalone_spec.SPEC.games[0].maps(game) if x.title == "Bank")
-    for ext in (".glb", ".json"):
-        (out / (bank.id + ext)).write_bytes(b"x")
+    (out / (bank.id + ".glb")).write_bytes(glb(b"x"))
+    (out / (bank.id + ".json")).write_bytes(b"x")
     for version, state in (("0.3.0", "outdated"), ("0.16.1", "current")):
         m.record(game, bank, [out / (bank.id + ".glb"), out / (bank.id + ".json")], version, None, tmp_path / "levels")
         m.save()
