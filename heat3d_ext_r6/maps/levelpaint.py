@@ -47,10 +47,14 @@ OUTLINE_GREYS = 0.12
 #: alpha is how much of the decal is there, however soft, so it outlines them at one half (glTF MASK, 0.5). Drawn
 #: whole, a decal is the plain rectangle round it.
 DECAL_SHADERS = frozenset({0x3F79ACC4, 0x15552754DC, 0x157BF45621})
-#: The two-layer shader: a second colour map (its own block of colour, normal and mask maps) laid over the first by
+#: The two-layer shaders: a second colour map (its own block of colour, normal and mask maps) laid over the first by
 #: each vertex's weight (`level.layer_weights`). The viewer mixes them per pixel (glTF `extras.layers` with the
-#: primitive's `_LAYER_WEIGHTS`).
-TWO_LAYER_SHADERS = frozenset({0x8B5CCB684})
+#: primitive's `_LAYER_WEIGHTS`). b497a396 (16 of the 26 maps, 1-8 materials each: roofs, yards) lays a second layer
+#: (mud, gravel or plain paint) over its own the same way, each layer with a height map (texture use 5) that makes the game's edge between
+#: them crisper; the viewer's mix by the weights alone is softer there. At its edges to the next material the weights
+#: give the layer both sides share (a gravel roof's vertices beside a dirt bed: 33 % gravel, the dirt's: 0 %), so that edge is
+#: hidden as the game hides it.
+TWO_LAYER_SHADERS = frozenset({0x8B5CCB684, 0xB497A396})
 #: The layer's texture coordinates are the mesh's own: u' = u, v' = v.
 SAME_UV = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
 

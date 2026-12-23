@@ -512,3 +512,46 @@ def test_a_level_materials_surface_maps(tmp_path):
     # Not a large surface: no finer colour.
     again = glb.Writer()
     assert "baseColorTexture" not in again.materials[paint.surfaces(again, rock)]["pbrMetallicRoughness"]
+
+
+@pytest.mark.parametrize("shader", [0x8B5CCB684, 0xB497A396])
+def test_a_level_material_on_a_two_layer_shader_mixes_its_second_colour_map(tmp_path, shader):
+    from heat3d_ext_r6.maps import levelpaint, mapexport
+
+    # Gravel (grey) on a two-layer shader with mud (brown) as its second colour map, and the same with an empty
+    # (plain white) second layer: only the first is drawn with a second layer.
+    mat, white_mat, s1, s2, sw, d1, d2, dw, x1, x2, xw = (0x5E000000D0 + i for i in range(11))
+    resources = [
+        (shader, level.SHADER, _resource(level.SHADER, shader, b"")),
+        (mat, level.MATERIAL, _material(mat, [shader, s1, s2])),
+        (white_mat, level.MATERIAL, _material(white_mat, [shader, s1, sw])),
+        (s1, textures.STUB, _stub(s1, textures.COLOUR, d1)),
+        (s2, textures.STUB, _stub(s2, textures.COLOUR, d2)),
+        (sw, textures.STUB, _stub(sw, textures.COLOUR, dw)),
+        (d1, textures.DESCRIPTOR, _descriptor(d1, 0, 2, 16, 16, [x1])),
+        (d2, textures.DESCRIPTOR, _descriptor(d2, 0, 2, 16, 16, [x2])),
+        (dw, textures.DESCRIPTOR, _descriptor(dw, 0, 2, 16, 16, [xw])),
+    ]
+    folder = tmp_path / "unpacked" / "datapc64"
+    folder.mkdir(parents=True)
+    entries = []
+    for i, (rid, kind, b) in enumerate(resources):
+        f = f"{i:04d}_{rid:016x}.bin"
+        (folder / f).write_bytes(b)
+        entries.append({"entry": f"{i:x}", "resources": [{"id": f"{rid:x}", "kind": f"{kind:08x}", "file": f}]})
+    (folder / "index.json").write_text(json.dumps({"archive": "datapc64.forge", "complete": True, "entries": entries}))
+    game = tmp_path / "game"
+    game.mkdir()
+    _bank(game / "x_bnk_textures0.forge", [(x1, _data(x1, _bc1(GREY, 16, 16))), (x2, _data(x2, _bc1(0x7A04, 16, 16))),
+                                           (xw, _data(xw, _bc1(0xFFFF, 16, 16)))])
+    banks = textures.Banks(game, _no_oodle, None)
+    paint = levelpaint.LevelPaint(level.Library(tmp_path / "unpacked", kinds=mapexport.LEVEL_KINDS), banks, size=8)
+    w = glb.Writer()
+    m = w.materials[paint.material(w, mat)]
+    plain = w.materials[paint.material(w, white_mat)]
+    blends, white_blends = paint.blends(mat), paint.blends(white_mat)
+    banks.close()
+    assert blends and not white_blends
+    layers = m["extras"]["layers"]
+    assert [l["slot"] for l in layers] == [0, 1] and layers[0]["texture"] != layers[1]["texture"]
+    assert "layers" not in plain.get("extras", {})
