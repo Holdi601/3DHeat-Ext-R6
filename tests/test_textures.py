@@ -555,3 +555,67 @@ def test_a_level_material_on_a_two_layer_shader_mixes_its_second_colour_map(tmp_
     layers = m["extras"]["layers"]
     assert [l["slot"] for l in layers] == [0, 1] and layers[0]["texture"] != layers[1]["texture"]
     assert "layers" not in plain.get("extras", {})
+
+
+def test_a_height_blend_bends_weights_toward_the_higher_layer():
+    from heat3d_ext_r6.maps import levelpaint
+
+    flat = np.full((16, 16), 0.5)
+    even = levelpaint.height_blend_curve(flat, flat)
+    assert even[0] == 0 and even[255] == 255 and (np.diff(even.astype(int)) >= 0).all()
+    # Two flat layers of one height: half each at the middle weight, the edge crisper than a plain mix.
+    assert abs(int(even[128]) - 128) <= 3 and even[96] < 30 and even[160] > 225
+    # Stones (high) over a flat bed (low): the stones show over most of the surface at the middle weight.
+    stones = np.random.default_rng(3).uniform(0.5, 0.9, (16, 16))
+    bed = np.full((16, 16), 0.3)
+    up = levelpaint.height_blend_curve(stones, bed)
+    assert up[128] > 200 and up[0] == 0 and up[255] == 255
+    # The other way round, the bed gives way to the stones.
+    assert levelpaint.height_blend_curve(bed, stones)[128] < 55
+
+
+def _bc4(value: int, w: int, h: int) -> bytes:
+    return (bytes([value, value]) + bytes(6)) * ((w // 4) * (h // 4))
+
+
+@pytest.mark.parametrize("shader,bent", [(0xB497A396, True), (0x8B5CCB684, False)])
+def test_a_height_blended_materials_vertex_weights_are_bent_by_its_height_maps(tmp_path, shader, bent):
+    from heat3d_ext_r6.maps import levelpaint, mapexport
+
+    # A high first layer (height 220) over a low second (40), each with its height map (use 5, BC4) in the layers'
+    # order; on the height-blend shader a vertex at the middle weight shows mostly the first layer.
+    mat, s1, s2, h1, h2, d1, d2, e1, e2, x1, x2, y1, y2 = (0x5E000000E0 + i for i in range(13))
+    resources = [
+        (shader, level.SHADER, _resource(level.SHADER, shader, b"")),
+        (mat, level.MATERIAL, _material(mat, [shader, s1, s2, h1, h2])),
+        (s1, textures.STUB, _stub(s1, textures.COLOUR, d1)),
+        (s2, textures.STUB, _stub(s2, textures.COLOUR, d2)),
+        (h1, textures.STUB, _stub(h1, levelpaint.HEIGHT, e1)),
+        (h2, textures.STUB, _stub(h2, levelpaint.HEIGHT, e2)),
+        (d1, textures.DESCRIPTOR, _descriptor(d1, 0, 2, 16, 16, [x1])),
+        (d2, textures.DESCRIPTOR, _descriptor(d2, 0, 2, 16, 16, [x2])),
+        (e1, textures.DESCRIPTOR, _descriptor(e1, levelpaint.HEIGHT, 14, 16, 16, [y1])),
+        (e2, textures.DESCRIPTOR, _descriptor(e2, levelpaint.HEIGHT, 14, 16, 16, [y2])),
+    ]
+    folder = tmp_path / "unpacked" / "datapc64"
+    folder.mkdir(parents=True)
+    entries = []
+    for i, (rid, kind, b) in enumerate(resources):
+        f = f"{i:04d}_{rid:016x}.bin"
+        (folder / f).write_bytes(b)
+        entries.append({"entry": f"{i:x}", "resources": [{"id": f"{rid:x}", "kind": f"{kind:08x}", "file": f}]})
+    (folder / "index.json").write_text(json.dumps({"archive": "datapc64.forge", "complete": True, "entries": entries}))
+    game = tmp_path / "game"
+    game.mkdir()
+    _bank(game / "x_bnk_textures0.forge", [(x1, _data(x1, _bc1(GREY, 16, 16))), (x2, _data(x2, _bc1(0x7A04, 16, 16))),
+                                           (y1, _data(y1, _bc4(220, 16, 16))), (y2, _data(y2, _bc4(40, 16, 16)))])
+    banks = textures.Banks(game, _no_oodle, None)
+    paint = levelpaint.LevelPaint(level.Library(tmp_path / "unpacked", kinds=mapexport.LEVEL_KINDS), banks, size=8)
+    # Two faces: the first of the material (slot 0), the second of another (slot 1, a plain material).
+    weights = np.array([0, 128, 255, 128, 128, 128], np.uint8)
+    tris = np.array([[0, 1, 2], [3, 4, 5]])
+    out = paint.curved(weights, tris, np.array([0, 1]), (mat, 0x1234))
+    banks.close()
+    assert out[0] == 0 and out[2] == 255
+    assert (out[3:] == 128).all()
+    assert out[1] > 200 if bent else out[1] == 128

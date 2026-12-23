@@ -460,6 +460,9 @@ class _LayeredPaint(_Paint):
                 {"slot": 1, "uv": levelpaint.SAME_UV, "texture": w.image(b"second", "image/jpeg")}]}
         return m
 
+    def curved(self, weights, tris, slots, mats):
+        return weights
+
 
 def test_a_two_layer_floor_mixes_its_layers_by_the_vertices_weights(tmp_path):
     # A floor 4 m long whose vertices go from all first layer (grey concrete) to all second (brown mud).

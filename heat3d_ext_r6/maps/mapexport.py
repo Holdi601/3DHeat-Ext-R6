@@ -522,9 +522,9 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
             acc, pos, tris, uvacc, sl, used = shapes[shape]
             wacc = None
             if used is not None and p.mesh in weights and paint is not None and any(paint.blends(x) for x in set(mats)):
-                if shape not in shape_weights:
-                    shape_weights[shape] = w.layer_weights(weights[p.mesh][used])
-                wacc = shape_weights[shape]
+                if (shape, mats) not in shape_weights:
+                    shape_weights[shape, mats] = w.layer_weights(paint.curved(weights[p.mesh][used], tris, sl, mats))
+                wacc = shape_weights[shape, mats]
             facing = _normals_up(pos, tris, up)
             # A face written from both sides is one face (the viewer draws both): the side that looks up is kept.
             order = np.argsort(-facing, kind="stable")

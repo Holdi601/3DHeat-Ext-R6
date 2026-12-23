@@ -13,7 +13,9 @@
 - A level mesh with several materials draws each part with the material its placement names in that place: on about
   one in seven such meshes the parts were matched in another order (trees with bark on their leaf cards).
 - Roofs and yards on the height-blended shader (16 of the 26 maps) mix their second layer (mud, gravel or plain paint)
-  by the vertices' weights, as the two-layer floors do; the edges between their materials no longer show hard.
+  by the vertices' weights, as the two-layer floors do; the edges between their materials no longer show hard. The
+  weights are bent by the two layers' height maps, so the higher layer (snow over roof gravel) covers as much as in
+  the game where a vertex is between the two.
 - Levels are textured: every surface is drawn with its material's colour map from the game's texture banks (read where
   they are installed, as the operator models' are), by the mesh's own texture coordinates, repeating along walls. Ivy,
   leaf cards, fences and leaves strewn on roofs are cut out by their alpha; an alpha that is a blend mask or a height

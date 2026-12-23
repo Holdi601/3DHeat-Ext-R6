@@ -58,6 +58,36 @@ TWO_LAYER_SHADERS = frozenset({0x8B5CCB684, 0xB497A396})
 #: The layer's texture coordinates are the mesh's own: u' = u, v' = v.
 SAME_UV = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
 
+#: The shaders that blend their two layers by height: a vertex's weight lifts its first layer's height map against
+#: the second's, and the higher one shows (the stones of a gravel layer stand out of a flat one at a middle weight).
+#: The viewer mixes by the weight alone, so the weights are bent by `height_blend_curve` to give each layer the share
+#: of the surface it covers in the game.
+HEIGHT_BLEND_SHADERS = frozenset({0xB497A396})
+#: Texture use of a layer's height map: one per layer, in the layers' order.
+HEIGHT = 5
+#: How far below the higher layer the other still shows through (in the height maps' 0-1 range). The game's own
+#: value is not in its files; 0.2 is the usual one for this blend.
+HEIGHT_BLEND_DEPTH = 0.2
+#: Side of the height maps read for the curve.
+HEIGHT_SIZE = 128
+
+
+def height_blend_curve(first: np.ndarray, second: np.ndarray, depth: float = HEIGHT_BLEND_DEPTH) -> np.ndarray:
+    """The share of the surface each weight (0-255) gives the first layer when two layers blend by height: per texel,
+    the first layer's height plus the weight against the second's plus the rest, the higher showing and the other
+    fading in within `depth` of it. `first` and `second` are height maps (0-1) of one size, laid over each other.
+    Returns uint8 [256]: 0 stays 0, 255 stays 255, never falling."""
+    a = np.asarray(first, np.float32).ravel()[None, :]
+    b = np.asarray(second, np.float32).ravel()[None, :]
+    w = np.linspace(0.0, 1.0, 256, dtype=np.float32)[:, None]
+    ha, hb = a + w, b + (1.0 - w)
+    top = np.maximum(ha, hb) - depth
+    sa, sb = np.maximum(ha - top, 0.0), np.maximum(hb - top, 0.0)
+    share = (sa / np.maximum(sa + sb, 1e-6)).mean(1)
+    out = np.round(np.maximum.accumulate(share) * 255.0)
+    out[0], out[-1] = 0, 255
+    return out.astype(np.uint8)
+
 
 def cut_out(fmt: int, alpha: np.ndarray, decal: bool = False) -> bool:
     """Whether a colour map's alpha cuts its surface out: some texels clear, and for BC3 a decal's (`DECAL_SHADERS`)
@@ -155,6 +185,57 @@ class LevelPaint:
             except (textures.TextureError, ValueError, KeyError, OSError, struct.error):
                 self._encoded[key] = None  # type: ignore[index]
         return self._encoded[key]  # type: ignore[index]
+
+    def _heights(self, material: int) -> list[np.ndarray]:
+        """A material's height maps (0-1, `HEIGHT_SIZE` square) in its layers' order; empty where one cannot be read."""
+        body = self.lib.read(material)
+        _, _, at = level.head(body)
+        out = []
+        for _, stub in level.refs(body, self.lib.ids_of(textures.STUB), at + 12):
+            sb = self.lib.read(stub)
+            if textures.stub_use(sb) != HEIGHT:
+                continue
+            d = textures.stub_target(sb)
+            try:
+                D = textures.describe(d, self.lib.read(d), self._known)
+                px = textures.colour_map(D, self.banks, HEIGHT_SIZE, False)
+            except (textures.TextureError, ValueError, KeyError, OSError, struct.error):
+                return []
+            px = np.asarray(px)
+            if px.shape[0] != HEIGHT_SIZE or px.shape[1] != HEIGHT_SIZE:
+                from PIL import Image
+
+                px = np.asarray(Image.fromarray(px[..., 0] if px.ndim == 3 else px).resize((HEIGHT_SIZE, HEIGHT_SIZE)))
+            out.append((px[..., 0] if px.ndim == 3 else px).astype(np.float32) / 255.0)
+        return out
+
+    def weight_curve(self, material: int) -> np.ndarray | None:
+        """How a two-layer material's vertex weights are bent (uint8 [256], `height_blend_curve`) so the viewer's mix
+        covers what the game's height blend does; None where they are drawn as they are."""
+        key = ("curve", material)
+        if key not in self._encoded:  # type: ignore[comparison-overlap]
+            curve = None
+            if material >= level.BUILT_IN and self._painter.shader(material) in HEIGHT_BLEND_SHADERS and self.blends(material):
+                hs = self._heights(material)
+                if len(hs) == 2:
+                    curve = height_blend_curve(hs[0], hs[1])
+            self._encoded[key] = curve  # type: ignore[index]
+        return self._encoded[key]  # type: ignore[index]
+
+    def curved(self, weights: np.ndarray, tris: np.ndarray, slots: np.ndarray | None, mats) -> np.ndarray:
+        """A shape's vertex weights (uint8, a vertex's share of its material's first layer) bent per material by its
+        `weight_curve`; a vertex goes by the material of the faces it is a corner of."""
+        out = np.asarray(weights, np.uint8).copy()
+        if slots is None or len(slots) != len(tris):
+            return out
+        corner = np.repeat(np.asarray(slots), 3)
+        for slot in np.unique(slots).tolist():
+            curve = self.weight_curve(mats[slot]) if 0 <= slot < len(mats) else None
+            if curve is None:
+                continue
+            at = np.unique(np.asarray(tris).ravel()[corner == slot])
+            out[at] = curve[weights[at]]
+        return out
 
     def colour_of(self, material: int) -> int | None:
         """A material's colour map (a descriptor); None where it has none."""
