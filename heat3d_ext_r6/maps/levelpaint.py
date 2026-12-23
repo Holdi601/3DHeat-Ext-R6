@@ -38,8 +38,9 @@ MACRO_DENSITY = 0.1
 #: JPEG quality of the surface maps.
 SURFACE_QUALITY = 90
 #: Pixel formats whose alpha may cut a surface out: BC1 with its one-bit alpha (format 3: ivy, fences, grilles), BC2,
-#: and BC3, whose alpha is as often a blend mask or a height (bricks' mortar, a second layer's reach) as an outline.
-CUT_FORMATS = frozenset({3, 4, 5})
+#: and BC3 and BC7, whose alpha is as often a blend mask or a height (bricks' mortar, a second layer's reach) as an
+#: outline.
+CUT_FORMATS = frozenset({3, 4, 5, 16})
 #: A BC3 alpha is an outline (leaves strewn on a roof, a tree's leaf cards) where it is almost all fully clear or fully
 #: drawn: at most this share of the texels in between. A blend mask or height runs through the greys.
 OUTLINE_GREYS = 0.12

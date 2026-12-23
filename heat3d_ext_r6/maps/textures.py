@@ -18,7 +18,8 @@ What the archives hold, worked out here from the installed game's files:
                   some mip down to 1x1, largest first; a short trailer follows
     formats       2 and 3 BC1, 4 BC2 (hair: its alpha cuts the strands out),
                   5 BC3, 6 BC5 (normal maps: x and y in red and green), 14 BC4
-                  (8 bytes a block)
+                  (8 bytes a block), 16 BC7 (a few levels' colour maps: snow
+                  piles; block modes 1, 3, 5 and 6, so not BC6H)
 
 A descriptor's data is split by size: the small mips in one bank, each larger
 mip in its own. Only the mip asked for is read and decoded.
@@ -45,11 +46,11 @@ DATA = 0xD7B5C478
 SIZE_MARK = bytes.fromhex("777d696f")
 PIXEL_MARK = bytes.fromhex("3d4b0cc3")
 #: Descriptor format -> (Pillow's BCn decoder number, bytes per 4x4 block).
-FORMATS = {2: (1, 8), 3: (1, 8), 4: (2, 16), 5: (3, 16), 6: (5, 16), 14: (4, 8)}
+FORMATS = {2: (1, 8), 3: (1, 8), 4: (2, 16), 5: (3, 16), 6: (5, 16), 14: (4, 8), 16: (7, 16)}
 #: Formats whose alpha is a cut-out (hair cards): BC2.
 CUTOUT = {4}
-#: Formats with an alpha channel (BC2, BC3): on a hair card's shader a cut-out too (`models.HAIR_CARDS`).
-ALPHA = {4, 5}
+#: Formats with an alpha channel (BC2, BC3, BC7): on a hair card's shader a cut-out too (`models.HAIR_CARDS`).
+ALPHA = {4, 5, 16}
 #: Uses: a colour map; a normal map; masks (on a level's materials red metal, green gloss); a dye mask (red, green
 #: and blue: where each of the material's three dyes goes).
 COLOUR, NORMAL, MASKS, DYE_MASK = 0, 1, 2, 7

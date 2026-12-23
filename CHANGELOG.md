@@ -10,6 +10,8 @@
 
 ## 0.20.0
 
+- Colour maps in BC7 (texture format 16: the snow piles on one map, about 750 of them) are read; they were left
+  untextured in their mean colour. Their alpha may cut them out, as BC3's may.
 - A level mesh with several materials draws each part with the material its placement names in that place: on about
   one in seven such meshes the parts were matched in another order (trees with bark on their leaf cards).
 - Roofs and yards on the height-blended shader (16 of the 26 maps) mix their second layer (mud, gravel or plain paint)

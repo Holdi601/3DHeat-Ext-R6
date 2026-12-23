@@ -94,6 +94,16 @@ def test_bank_entries_with_long_records(tmp_path):
         assert entry.resources == [(DATA_RED, len(_data(DATA_RED, _bc1(RED, 8, 8))))]  # the size's flag is dropped
 
 
+def _bc7_mode6(r: int, g: int, b: int, a: int, p: int) -> bytes:
+    """A BC7 mode-6 block whose pixels all take endpoint 0: 7-bit endpoints and one P-bit, (v << 1) | p a channel."""
+    bits, at = 1 << 6, 7
+    for v in (r, 0, g, 0, b, 0, a, 0):
+        bits |= v << at
+        at += 7
+    bits |= p << at
+    return bits.to_bytes(16, "little")
+
+
 def test_descriptor_mips_and_decode():
     d = textures.describe(DESC_RED, _descriptor(DESC_RED, 0, 2, 16, 8, [DATA_RED, 0x1234]), {DATA_RED})
     assert (d.use, d.format, d.width, d.height, d.data) == (0, 2, 16, 8, [DATA_RED])
@@ -111,6 +121,9 @@ def test_descriptor_mips_and_decode():
     bc5 = bytes([200, 100]) + bytes(6) + bytes([50, 10]) + bytes(6)
     px = textures.decode(textures.Descriptor(2, 1, 6, 4, 4, 1, []), bc5, 4)
     assert px.shape == (4, 4, 3) and (px == [200, 50, 0]).all()
+    # A colour map with alpha (format 16, BC7): one mode-6 block, endpoint 0 everywhere (all indices 0).
+    px = textures.decode(textures.Descriptor(3, 0, 16, 4, 4, 1, []), _bc7_mode6(100, 50, 20, 127, 1), 4, alpha=True)
+    assert px.shape == (4, 4, 4) and (px == [201, 101, 41, 255]).all()
     assert textures.stub_use(_stub(STUB_RED, 7, DESC_RED)) == 7
     assert textures.stub_target(_stub(STUB_RED, 7, DESC_RED)) == DESC_RED
 
@@ -359,7 +372,7 @@ def test_hair_cards_are_cut_out_and_never_dyed_by_their_alpha(tmp_path):
     assert np.allclose(kept, [132, 130, 132], atol=6)  # the map's grey, not dyed white
     assert MAT_CARDS in paint.mean
     # The same map on another shader stays a colour map whose alpha may place a dye.
-    assert textures.ALPHA == {4, 5} and models.HAIR_CARDS == {models.HAIR_SHADER, CARDS_SHADER}
+    assert textures.ALPHA == {4, 5, 16} and models.HAIR_CARDS == {models.HAIR_SHADER, CARDS_SHADER}
     banks.close()
 
 
