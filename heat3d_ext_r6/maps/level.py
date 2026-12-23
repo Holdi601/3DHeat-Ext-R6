@@ -132,7 +132,8 @@ def lod_table(body: bytes) -> np.ndarray | None:
     """
     A clustered mesh's submesh table: one row per (level of detail, submesh),
     levels one after the other, `[_, _, vertices, first cluster, clusters,
-    material slot, _, _, _]`; None for a mesh without one.
+    material slot, _, _, _]`; None for a mesh without one. A level mesh's wrapper names its materials in the
+    order of the rows, not by that slot word (`decode_mesh_slots`).
 
     Clustered meshes (header word 6 is 1 or 2) cut the triangles into
     clusters of CLUSTER (padded with repeats). Every level of detail is in
@@ -211,8 +212,11 @@ def decode_mesh_slots(body: bytes, lod: int = 0,
         hi = int(level_rows[-1, 3] + level_rows[-1, 4]) * CLUSTER * 3
         idx = idx[lo:hi]
         slot = np.zeros(len(idx), np.int32)
-        for r in level_rows:
-            slot[int(r[3]) * CLUSTER * 3 - lo:int(r[3] + r[4]) * CLUSTER * 3 - lo] = int(r[5])
+        # A row's place among its level's rows is its place among the wrapper's materials (`materials_of`), not
+        # its own slot word: on 15 % of a level's meshes with several materials that word is another order (a
+        # tree's leaf cards came out in its bark and the trunk in its leaves).
+        for k, r in enumerate(level_rows):
+            slot[int(r[3]) * CLUSTER * 3 - lo:int(r[3] + r[4]) * CLUSTER * 3 - lo] = k
         if slots is not None:
             keep = np.isin(slot, np.fromiter(slots, np.int32, len(slots)))
             idx, slot = idx[keep], slot[keep]

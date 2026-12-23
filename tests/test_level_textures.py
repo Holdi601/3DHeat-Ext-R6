@@ -60,6 +60,18 @@ def test_texture_coordinates_and_slots():
     assert level.texcoords(bytes(other)) is None
 
 
+def test_a_rows_place_names_its_material_not_its_slot_word():
+    # A tree whose rows say slots 1 then 0: its wrapper names the materials in the rows' order (the trunk's row
+    # first, its bark first), so the first row's triangles are drawn with the first material.
+    body = _mesh(1, QUAD, UV, [([(0, 1, 2)], 1), ([(0, 2, 3)], 0)])
+    _, tris, slots = level.decode_mesh_slots(body)
+    assert tris.tolist() == [[0, 1, 2], [0, 2, 3]] and slots.tolist() == [0, 1]
+    assert level.decode_mesh(body, slots={0})[1].tolist() == [[0, 1, 2]]
+    # A slot word past the materials (three rows saying 0, 2, 3) still finds the third material.
+    three = _mesh(2, QUAD, UV, [([(0, 1, 2)], 0), ([(0, 2, 3)], 2), ([(1, 2, 3)], 3)])
+    assert level.decode_mesh_slots(three)[2].tolist() == [0, 1, 2]
+
+
 def _small_prop(rid: int, points, uv, stride: int) -> bytes:
     """A mesh in the 36- or 40-byte layout: float32 positions, three 4-byte streams, the texture coordinates as half
     floats, then (40 bytes) a second set, then a colour."""
