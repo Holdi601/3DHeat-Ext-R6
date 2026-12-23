@@ -632,3 +632,62 @@ def test_a_height_blended_materials_vertex_weights_are_bent_by_its_height_maps(t
     assert out[0] == 0 and out[2] == 255
     assert (out[3:] == 128).all()
     assert out[1] > 200 if bent else out[1] == 128
+
+
+def test_chipped_lays_the_first_layer_in_the_second_layers_chips():
+    from heat3d_ext_r6.maps import levelpaint
+
+    brick = np.zeros((4, 4, 3), np.uint8) + np.array([180, 150, 110], np.uint8)
+    plaster = np.full((8, 8, 3), 128, np.uint8)
+    mask = np.full((8, 8), 255, np.uint8)
+    mask[:4, :4] = 0  # a chip in one corner
+    mask[4:, 4:] = 128
+    out = levelpaint.chipped(plaster, brick, mask)
+    assert out.shape == (8, 8, 3) and out.dtype == np.uint8
+    assert (out[:4, :4] == [180, 150, 110]).all()  # the brick through the chip
+    assert (out[:4, 4:] == 128).all()  # the plaster where the mask is white
+    assert np.allclose(out[6, 6], [154, 139, 119], atol=1)  # half of each
+
+
+@pytest.mark.parametrize("shader,chip,second", [(0x8B5CCB684, "top", "top"), (0x8B5CCB684, 255, "second"),
+                                                (0x8B5CCB684, 0, "second"), (0xB497A396, "top", "second")])
+def test_a_plaster_layers_chips_show_the_layer_under_it(tmp_path, shader, chip, second):
+    from heat3d_ext_r6.maps import levelpaint, mapexport
+
+    # Grey brick (first), brown plaster (second) and the plaster's chip mask (use 6, BC4): chipped in its top half,
+    # or white or black all over (no chips; black is a stand-in).
+    mat, s1, s2, s3, d1, d2, d3, x1, x2, x3 = (0x5E000001E0 + i for i in range(10))
+    resources = [
+        (shader, level.SHADER, _resource(level.SHADER, shader, b"")),
+        (mat, level.MATERIAL, _material(mat, [shader, s1, s2, s3])),
+        (s1, textures.STUB, _stub(s1, textures.COLOUR, d1)),
+        (s2, textures.STUB, _stub(s2, textures.COLOUR, d2)),
+        (s3, textures.STUB, _stub(s3, levelpaint.CHIP_MASK, d3)),
+        (d1, textures.DESCRIPTOR, _descriptor(d1, 0, 2, 16, 16, [x1])),
+        (d2, textures.DESCRIPTOR, _descriptor(d2, 0, 2, 16, 16, [x2])),
+        (d3, textures.DESCRIPTOR, _descriptor(d3, levelpaint.CHIP_MASK, 14, 16, 16, [x3])),
+    ]
+    folder = tmp_path / "unpacked" / "datapc64"
+    folder.mkdir(parents=True)
+    entries = []
+    for i, (rid, kind, b) in enumerate(resources):
+        f = f"{i:04d}_{rid:016x}.bin"
+        (folder / f).write_bytes(b)
+        entries.append({"entry": f"{i:x}", "resources": [{"id": f"{rid:x}", "kind": f"{kind:08x}", "file": f}]})
+    (folder / "index.json").write_text(json.dumps({"archive": "datapc64.forge", "complete": True, "entries": entries}))
+    game = tmp_path / "game"
+    game.mkdir()
+    _bank(game / "x_bnk_textures0.forge", [(x1, _data(x1, _bc1(GREY, 16, 16))), (x2, _data(x2, _bc1(0x7A04, 16, 16))),
+                                           (x3, _data(x3, _bc4(0, 16, 8) + _bc4(255, 16, 8) if chip == "top"
+                                                      else _bc4(chip, 16, 16)))])
+    banks = textures.Banks(game, _no_oodle, None)
+    paint = levelpaint.LevelPaint(level.Library(tmp_path / "unpacked", kinds=mapexport.LEVEL_KINDS), banks, size=8)
+    got = paint.second_layer(mat, d2)
+    first, plaster = paint._descriptor_pixels(d1)[..., :3], paint._descriptor_pixels(d2)[..., :3]
+    banks.close()
+    assert got.shape == plaster.shape
+    if second == "top":
+        half = got.shape[0] // 2
+        assert (got[:half - 1] == first[:half - 1]).all() and (got[half + 1:] == plaster[half + 1:]).all()
+    else:
+        assert (got == plaster).all()

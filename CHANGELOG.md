@@ -10,6 +10,9 @@
 
 ## 0.20.0
 
+- Plaster and paint laid over brick, concrete or metal (the two-layer wall shader) show the layer under them through
+  their chips, by the material's chip mask (texture use 6), baked into the second layer's colour map; a mask white or
+  black all over leaves the layer as it is.
 - Colour maps in BC7 (texture format 16: the snow piles on one map, about 750 of them) are read; they were left
   untextured in their mean colour. Their alpha may cut them out, as BC3's may.
 - A level mesh with several materials draws each part with the material its placement names in that place: on about

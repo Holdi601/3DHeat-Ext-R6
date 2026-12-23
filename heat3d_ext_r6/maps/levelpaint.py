@@ -64,6 +64,11 @@ SAME_UV = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
 #: The viewer mixes by the weight alone, so the weights are bent by `height_blend_curve` to give each layer the share
 #: of the surface it covers in the game.
 HEIGHT_BLEND_SHADERS = frozenset({0xB497A396})
+#: Texture use of a two-layer material's chip mask (8b5ccb684: plaster or paint over brick or concrete): white where
+#: its second layer covers the first, dark in the chips, where the first shows through.
+CHIP_MASK = 6
+#: The two-layer shaders whose second layer is chipped by its `CHIP_MASK`.
+CHIP_SHADERS = frozenset({0x8B5CCB684})
 #: Texture use of a layer's height map: one per layer, in the layers' order.
 HEIGHT = 5
 #: How far below the higher layer the other still shows through (in the height maps' 0-1 range). The game's own
@@ -88,6 +93,28 @@ def height_blend_curve(first: np.ndarray, second: np.ndarray, depth: float = HEI
     out = np.round(np.maximum.accumulate(share) * 255.0)
     out[0], out[-1] = 0, 255
     return out.astype(np.uint8)
+
+
+def chipped(second: np.ndarray, first: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """
+    A two-layer material's second layer (RGB) with its first showing through the chips: per texel the mask's share
+    (0-255, white: all the second layer) of the second and the rest of the first, at the second's size. The viewer
+    mixes the two layers by the vertices' weights, so a vertex all of the second layer draws its chips too, and one
+    all of the first draws the first alone, as the game does.
+    """
+    from PIL import Image
+
+    h, w = second.shape[:2]
+
+    def sized(px: np.ndarray) -> np.ndarray:
+        if px.shape[:2] == (h, w):
+            return px
+        return np.asarray(Image.fromarray(px).resize((w, h), Image.BILINEAR))
+
+    m = sized(np.ascontiguousarray(mask if mask.ndim == 2 else mask[..., 0])).astype(np.float32)[..., None] / 255.0
+    a = sized(np.ascontiguousarray(first[..., :3])).astype(np.float32)
+    b = second[..., :3].astype(np.float32)
+    return np.clip(np.rint(m * b + (1 - m) * a), 0, 255).astype(np.uint8)
 
 
 def cut_out(fmt: int, alpha: np.ndarray, decal: bool = False) -> bool:
@@ -176,6 +203,30 @@ class LevelPaint:
             if px is not None and not (px[..., :3].min() >= 250):
                 return d
         return None
+
+    def _chips(self, material: int) -> np.ndarray | None:
+        """A chipped two-layer material's chip mask (`CHIP_MASK`, 0-255); None for another shader, without one, or
+        where it is white or black all over."""
+        if self._painter.shader(material) not in CHIP_SHADERS:
+            return None
+        d = self._painter.maps(material).get(CHIP_MASK)
+        px = self._descriptor_pixels(d) if d is not None else None
+        if px is None:
+            return None
+        m = px if px.ndim == 2 else px[..., 0]
+        # White all over: nothing chipped. Black all over: a stand-in (a second layer that never shows is no layer).
+        return None if m.min() >= 250 or m.max() <= 5 else m
+
+    def second_layer(self, material: int, second: int) -> np.ndarray | None:
+        """The RGB pixels of a two-layer material's second layer, its chips showing the first (`chipped`)."""
+        px = self._descriptor_pixels(second)
+        if px is None:
+            return None
+        mask = self._chips(material)
+        first = self._descriptor_pixels(self.colour_of(material)) if mask is not None else None
+        if mask is None or first is None:
+            return px[..., :3]
+        return chipped(px, first, mask)
 
     def _descriptor_pixels(self, descriptor: int) -> np.ndarray | None:
         key = ("d", descriptor)
@@ -266,7 +317,7 @@ class LevelPaint:
                     from PIL import Image
 
                     buf = BytesIO()
-                    Image.fromarray(self._descriptor_pixels(second)[..., :3]).save(buf, "JPEG", quality=QUALITY)
+                    Image.fromarray(self.second_layer(material, second)).save(buf, "JPEG", quality=QUALITY)
                     w.materials[self._made[material]]["extras"] = {"layers": [
                         {"slot": 0, "uv": SAME_UV, "texture": first},
                         {"slot": 1, "uv": SAME_UV, "texture": w.image(buf.getvalue(), "image/jpeg")}]}
