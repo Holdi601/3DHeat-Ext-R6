@@ -650,12 +650,13 @@ def test_chipped_lays_the_first_layer_in_the_second_layers_chips():
 
 
 @pytest.mark.parametrize("shader,chip,second", [(0x8B5CCB684, "top", "top"), (0x8B5CCB684, 255, "second"),
-                                                (0x8B5CCB684, 0, "second"), (0xB497A396, "top", "second")])
+                                                (0x8B5CCB684, 0, "second"), (0xB497A396, "top", "second"),
+                                                (0x8B5CCB684, "scratches", "second")])
 def test_a_plaster_layers_chips_show_the_layer_under_it(tmp_path, shader, chip, second):
     from heat3d_ext_r6.maps import levelpaint, mapexport
 
     # Grey brick (first), brown plaster (second) and the plaster's chip mask (use 6, BC4): chipped in its top half,
-    # or white or black all over (no chips; black is a stand-in).
+    # or white or black all over (no chips; black is a stand-in), or mostly dark (a scratch mask: no chips).
     mat, s1, s2, s3, d1, d2, d3, x1, x2, x3 = (0x5E000001E0 + i for i in range(10))
     resources = [
         (shader, level.SHADER, _resource(level.SHADER, shader, b"")),
@@ -678,7 +679,8 @@ def test_a_plaster_layers_chips_show_the_layer_under_it(tmp_path, shader, chip, 
     game = tmp_path / "game"
     game.mkdir()
     _bank(game / "x_bnk_textures0.forge", [(x1, _data(x1, _bc1(GREY, 16, 16))), (x2, _data(x2, _bc1(0x7A04, 16, 16))),
-                                           (x3, _data(x3, _bc4(0, 16, 8) + _bc4(255, 16, 8) if chip == "top"
+                                           (x3, _data(x3, _bc4(0, 16, 4) + _bc4(255, 16, 12) if chip == "top"
+                                                      else _bc4(255, 16, 4) + _bc4(0, 16, 12) if chip == "scratches"
                                                       else _bc4(chip, 16, 16)))])
     banks = textures.Banks(game, _no_oodle, None)
     paint = levelpaint.LevelPaint(level.Library(tmp_path / "unpacked", kinds=mapexport.LEVEL_KINDS), banks, size=8)
@@ -687,7 +689,7 @@ def test_a_plaster_layers_chips_show_the_layer_under_it(tmp_path, shader, chip, 
     banks.close()
     assert got.shape == plaster.shape
     if second == "top":
-        half = got.shape[0] // 2
-        assert (got[:half - 1] == first[:half - 1]).all() and (got[half + 1:] == plaster[half + 1:]).all()
+        q = got.shape[0] // 4  # chipped in its top quarter
+        assert (got[:q - 1] == first[:q - 1]).all() and (got[q + 1:] == plaster[q + 1:]).all()
     else:
         assert (got == plaster).all()

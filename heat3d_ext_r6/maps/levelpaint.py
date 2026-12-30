@@ -69,6 +69,10 @@ HEIGHT_BLEND_SHADERS = frozenset({0xB497A396})
 CHIP_MASK = 6
 #: The two-layer shaders whose second layer is chipped by its `CHIP_MASK`.
 CHIP_SHADERS = frozenset({0x8B5CCB684})
+#: The most of a use-6 map that may be dark (under 128) for it to be a chip mask. The same use holds other masks too:
+#: scratches or mortar lines white on black, tile checkers. Laid in as chips those wipe the second layer out (a
+#: planked floor's wood gone under its scratch mask: 2 % white), so only a mostly white mask chips.
+CHIP_DARK_MAX = 0.25
 #: Texture use of a layer's height map: one per layer, in the layers' order.
 HEIGHT = 5
 #: How far below the higher layer the other still shows through (in the height maps' 0-1 range). The game's own
@@ -215,7 +219,10 @@ class LevelPaint:
             return None
         m = px if px.ndim == 2 else px[..., 0]
         # White all over: nothing chipped. Black all over: a stand-in (a second layer that never shows is no layer).
-        return None if m.min() >= 250 or m.max() <= 5 else m
+        # Mostly dark: another kind of mask (scratches, mortar lines, a checker), not chips.
+        if m.min() >= 250 or m.max() <= 5 or float((m < 128).mean()) > CHIP_DARK_MAX:
+            return None
+        return m
 
     def second_layer(self, material: int, second: int) -> np.ndarray | None:
         """The RGB pixels of a two-layer material's second layer, its chips showing the first (`chipped`)."""
