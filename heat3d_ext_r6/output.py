@@ -620,6 +620,15 @@ def side_check(t: pa.Table) -> dict[str, Any]:
             "oneTeamEachSidePerRound": one_each, "teamOfSide": per}
 
 
+def recorder(r: Round) -> dict[str, str]:
+    """`recorder`: the player whose own recording this is, by name; nothing for a spectator's."""
+    h = r.rec.header
+    if h.get("isspectator") == "1":
+        return {}
+    me = [p.get("playername") for p in r.rec.header_players if p.get("playerid") == h.get("recordingplayerid")]
+    return {"recorder": me[0]} if me and me[0] else {}
+
+
 def _round_doc(r: Round, number: int, offset: float) -> dict[str, Any]:
     names = _team_names(r)
     h = r.rec.header
@@ -736,6 +745,7 @@ def write(rounds: list[Round], folder: str | Path, skipped: list[str] | None = N
         "code_version": first.rec.code(),
         "recorded": h.get("datetime"),
         "spectator_recording": h.get("isspectator") == "1",
+        **recorder(first),
         "teams": [names[0], names[1]],
         "final_score": {names[0]: rounds[-1].rec.header.get("teamscore0"),
                         names[1]: rounds[-1].rec.header.get("teamscore1")},

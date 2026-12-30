@@ -5,10 +5,11 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from types import SimpleNamespace
 
 import zstandard
 
-from heat3d_ext_r6 import cli, heat3d_check, items, rec, round as rnd
+from heat3d_ext_r6 import cli, heat3d_check, items, output, rec, round as rnd
 from test_rec import _body, _header
 
 
@@ -50,3 +51,12 @@ def test_a_round_that_cannot_be_read_makes_the_match_incomplete(tmp_path, capsys
     assert doc["skipped_files"] == ["Match-2026-01-01_00-00-00-1-R02.rec"]
     verdict = heat3d_check.read(table)
     assert verdict["verdict"] == "incomplete" and verdict == doc["selfCheck"]["check"]
+
+
+def test_the_player_who_recorded_it_is_named():
+    def of(**head):
+        players = [{"playerid": "11", "playername": "alpha"}, {"playerid": "12", "playername": "bravo"}]
+        return output.recorder(SimpleNamespace(rec=SimpleNamespace(header=head, header_players=players)))
+
+    assert of(recordingplayerid="12", isspectator="0") == {"recorder": "bravo"}
+    assert of(recordingplayerid="12", isspectator="1") == {} and of(recordingplayerid="99") == {}
