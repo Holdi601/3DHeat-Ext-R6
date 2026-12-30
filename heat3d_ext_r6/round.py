@@ -30,7 +30,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import callouts as callout_mod, catalog, damage, game, items, loadout, stance as stance_mod, units as units_mod, validate
+from . import callouts as callout_mod, catalog, damage, game, items, loadout, stance as stance_mod, things as things_mod, units as units_mod, validate
 from .rec import Rec, packets, position
 
 NAME = b"\x22\x07\x94\x9b\xdc"
@@ -114,15 +114,30 @@ class Round:
     dropped: dict = field(default_factory=dict)  # kind -> position samples dropped as no place (`validate.py`)
     units: dict = field(default_factory=dict)  # object -> units.Unit: what each drone or gadget is, its life (`units.py`)
     life: dict = field(default_factory=dict)  # each player's object -> units.Life
+    things: dict = field(default_factory=dict)  # object -> things.Thing: every object whose type is a gadget's
+    made_life: dict = field(default_factory=dict)  # the same objects where no player is linked to them -> units.Life
     hits: list = field(default_factory=list)  # hits on the level (`damage.py`)
     fitted: list = field(default_factory=list)  # reinforcements and barricades (`damage.py`)
     stances: dict = field(default_factory=dict)  # body object -> stance.Track: stance and lean per tick (`stance.py`)
+
+    def maker(self, obj: int) -> Player | None:
+        """Whose thing an object is: the player it is linked to, else the one who plays the operator whose copy of the
+        item its type names (an operator is played once a round)."""
+        pl = self.owner(obj)
+        t = self.things.get(obj)
+        if pl is None and t is not None and t.operator:
+            pl = next((p for p in self.players if p.operator == t.operator), None)
+        return pl
 
     def owner(self, obj: int) -> Player | None:
         for p in self.players:
             if obj in p.objects:
                 return p
         return None
+
+    def apart(self, a: int, b: int) -> float:
+        """Seconds from tick `b` to tick `a` (30 ticks a second where the round's clock was not read)."""
+        return self.seconds(a) - self.seconds(b) if self.tick_seconds else (a - b) / 30
 
     def seconds(self, tick: int | None) -> float | None:
         """Seconds since the recording's first tick."""
@@ -469,6 +484,37 @@ def uses(rec: Rec, players: list[Player]) -> list:
         return []
 
 
+#: A thrown or placed thing appears within this many seconds of the use that let it out.
+USE_NEAR = 4.5
+
+
+def right_users(uses: list, players: list[Player], known: dict, tracks: dict, apart=lambda a, b: (a - b) / 30) -> list:
+    """
+    The uses of items that are not in their player's own loadout, given to whom they belong. In 9 % of the uses
+    the item tree hangs a slot under another player's record; the thing that appeared then names the operator by its
+    type (`things.py`; in 32 of 35 such uses its player was also the nearest to it), and an ability that only
+    one operator in the round has names him by itself.
+    """
+    of = {p.operator: p.name for p in players if p.operator}
+    own = {p.name: {i for _o, i in p.item_objects} for p in players}
+    began: dict[str, list[tuple[int, str]]] = {}
+    for obj, t in known.items():
+        if t.operator in of and tracks.get(obj):
+            began.setdefault(t.item, []).append((tracks[obj][0][0], t.operator))
+    for u in uses:
+        if u.kind == "shot" or u.item in own.get(u.player, ()):
+            continue
+        item = catalog.item(u.item)
+        near = [(gap, op) for tick, op in began.get(item.get("name"), ()) if (gap := abs(apart(tick, u.tick))) <= USE_NEAR]
+        if near:
+            u.player = of[min(near)[1]]
+        elif item.get("kind") == "ability":
+            who = {of[op] for op in things_mod.operators_of(item.get("name") or "") if op in of}
+            if len(who) == 1:
+                u.player = who.pop()
+    return uses
+
+
 def read_round(rec: Rec) -> Round:
     h = rec.header
     tracks = _tracks(rec)
@@ -506,6 +552,13 @@ def read_round(rec: Rec) -> Round:
         p.items = lo.items
         p.operator_changes = lo.changes
         p.item_objects = [(it.obj, it.id) for it in lo.held if it.obj]
+    # Who they played is their body: its type is the operator's own record (the pick agrees in 359 of 360).
+    kinds = things_mod.types(rec)
+    for p in players:
+        worn = {things_mod.body_operator(kinds.get(o)) for o, k in p.objects.items() if k == "operator"} - {None}
+        if len(worn) == 1 and p.operator not in worn:
+            p.operator = worn.pop()
+            p.operator_id = next((i for i, n in game.OPERATORS.items() if n == p.operator), None)
 
     # Sides: by the operators each team picked (most of them).
     roles: dict[int, str] = {}
@@ -519,7 +572,8 @@ def read_round(rec: Rec) -> Round:
         roles[1 - t] = "defense" if r == "attack" else "attack"
 
     # What each drone and gadget object is, by its own packets (`units.py`).
-    unit_of = units_mod.classify(players, life, roles)
+    known = things_mod.known(rec, kinds)
+    unit_of = units_mod.classify(players, life, roles, known)
 
     # Where everyone is, in callouts; then the plant and defuse attempts, with who made them.
     timelines = callout_mod.read(rec, players, tracks)
@@ -597,10 +651,12 @@ def read_round(rec: Rec) -> Round:
     r.tick_seconds = _tick_seconds(anchors)
     r.phase_names = names
     r.callouts = timelines
-    r.uses = uses(rec, players)
+    r.uses = right_users(uses(rec, players), players, known, tracks, r.apart)
     r.dropped = dropped
     r.units = unit_of
     r.life = life
+    r.things = known
+    r.made_life = units_mod.lives(rec, set(known) - set(life))
     r.hits, r.fitted = hits, fitted
     try:
         r.stances = stance_mod.read(rec, {o for p in players for o, kind in p.objects.items() if kind == "operator"})

@@ -94,6 +94,8 @@ class Part:
     slots: list[np.ndarray] | None = None  # per level of detail: each triangle's material slot
     uvs: list[np.ndarray] | None = None  # per level of detail: each vertex's texture coordinates
     materials: list[int] = field(default_factory=list)  # per slot: the material the look draws it with
+    skin: list[tuple[np.ndarray, np.ndarray]] = field(default_factory=list)  # per level: each vertex's 4 bones, weights
+    bones: list[tuple[int, np.ndarray]] = field(default_factory=list)  # what the skin's numbers are (`bones`)
 
 
 @dataclass
@@ -301,15 +303,45 @@ def _read_table(u: np.ndarray, at: int, n: int, clusters: int,
 def texcoords(body: bytes) -> np.ndarray | None:
     """
     Each vertex's texture coordinates: after the positions three streams of four bytes a vertex, then the
-    coordinates, two half floats a vertex. None where they are not plausible coordinates.
+    coordinates, two half floats a vertex. None where they are not plausible coordinates (a tiled wire runs to 300;
+    single vertices of a few models hold far values, those are put at 0).
     """
     buf, n, stride, vbytes, _, _ = _layout(body)
     if stride < 28 or n * 28 > vbytes:
         return None
     uv = np.frombuffer(body, "<f2", count=n * 2, offset=buf + n * 24).reshape(n, 2).astype(np.float32)
-    if not np.isfinite(uv).all() or np.abs(uv).max() > 64:
+    if not np.isfinite(uv).all():
         return None
+    far = np.abs(uv).max(1) > 1024
+    if far.mean() > 0.01:
+        return None
+    if far.any():
+        uv[far] = 0
     return uv
+
+
+def weights(body: bytes) -> tuple[np.ndarray, np.ndarray] | None:
+    """
+    Each vertex's four bones (numbers in its wrapper's list, `bones`) and their weights (0-255, together about 255):
+    the streams after the texture coordinates. A few faces hold eight, heaviest first: the first four, raised to the
+    same sum. None for another vertex layout.
+    """
+    buf, n, stride, vbytes, _, _ = _layout(body)
+    if stride not in (36, 44) or n * stride > vbytes or not n:
+        return None
+    each = (stride - 28) // 2
+    # Streams of four: the bones' first (and second) four of every vertex, then the weights'.
+    four = [np.frombuffer(body, np.uint8, n * 4, buf + n * o).reshape(n, 4) for o in range(28, stride, 4)]
+    joints, share = np.hstack(four[:each // 4]), np.hstack(four[each // 4:])
+    total = share.sum(1, dtype=np.int64)
+    if total.min() < 240 or total.max() > 256:
+        return None
+    if each > 4:
+        joints, share = joints[:, :4], share[:, :4].astype(np.int64)
+        share = share * 255 // np.maximum(share.sum(1, keepdims=True), 1)
+        share[:, 0] += 255 - share.sum(1)
+        share = share.astype(np.uint8)
+    return joints, share
 
 
 def split_lods(tris: np.ndarray) -> list[np.ndarray]:
@@ -484,7 +516,11 @@ def default_look(lib: level.Library, name: str, uniforms: list[int], headgear: l
         pos, lods, slots = decode_skinned_slots(body)
         uv = texcoords(body)
         pos = _z_up(pos)
-        out, uvs = [], []
+        out, uvs, skin = [], [], []
+        hung = weights(body)
+        names_ = bones(lib.read(wrapper_of[m]))
+        if hung is not None and (not names_ or hung[0][hung[1] > 0].max() >= len(names_)):
+            hung = None
         for t in lods[:LODS]:
             used = np.unique(t)
             remap = np.full(len(pos), -1, dtype=np.int64)
@@ -492,7 +528,10 @@ def default_look(lib: level.Library, name: str, uniforms: list[int], headgear: l
             out.append((to_pack(pos[used]).astype(np.float32), remap[t].astype(np.uint32)))
             if uv is not None:
                 uvs.append(uv[used])
+            if hung is not None:
+                skin.append((hung[0][used], hung[1][used]))
         p = Part(m, wrapper_of[m], out, float(pos[:, 2].max()), float(np.ptp(pos[:, 2])))
+        p.skin, p.bones = skin, names_
         if slots is not None and uv is not None:
             own = level.materials_of(lib, m, wrapper_of[m])
             wearer = min(worn.get(m, []), key=lambda r: (order.get(r, 1 << 30), r), default=None)
@@ -685,6 +724,17 @@ class Painter:
         return self._images[material]
 
 
+def _hang(w: glb.Writer, mesh: int, part: str, p: Part, k: int, figure) -> int:
+    """A mesh's vertices with the figure's joints (`clips.Figure`)."""
+    joints, share = figure.skin(part, *p.skin[min(k, len(p.skin) - 1)])
+    a = w._add(joints, 34962, "VEC4", 5121)
+    b = w._add(share, 34962, "VEC4", 5121)
+    w.accessors[b]["normalized"] = True
+    for prim in w.meshes[mesh]["primitives"]:
+        prim["attributes"].update({"JOINTS_0": a, "WEIGHTS_0": b})
+    return mesh
+
+
 def _part_mesh(w: glb.Writer, part: str, p: Part, k: int, paint: Painter | None, made: dict) -> int:
     """One part's mesh at level `k`: one primitive per material slot with its colour map where it has one."""
     lod = min(k, len(p.lods) - 1)
@@ -728,7 +778,14 @@ def _part_mesh(w: glb.Writer, part: str, p: Part, k: int, paint: Painter | None,
     return w.mesh_slots(part, acc, w.texcoords(p.uvs[lod]), pieces)
 
 
-def write_glb(look: Look, path: Path, build: str, paint: Painter | None = None) -> dict:
+def write_glb(look: Look, path: Path, build: str, paint: Painter | None = None, moves=None) -> dict:
+    """The unit's file; with `moves` (`clips.Movements`) its vertices hang on the operators' skeleton and its clips
+    stand beside it (`<unit>.clips.glb`)."""
+    figure = None
+    if moves is not None and all(p.skin for p in look.parts.values()):
+        from . import clips
+
+        figure = clips.Figure(moves, look.parts)
     w = glb.Writer()
     lod_nodes, tris = [], []
     made: dict = {}
@@ -738,6 +795,9 @@ def write_glb(look: Look, path: Path, build: str, paint: Painter | None = None) 
             t = p.lods[min(k, len(p.lods) - 1)][1]
             m = _part_mesh(w, part, p, k, paint, made)
             children.append(w.node(part, m))
+            if figure is not None:
+                _hang(w, m, part, p, k, figure)
+                w.nodes[-1]["skin"] = 0
             count += len(t)
         src = f"lod{min(k, max(len(p.lods) for p in look.parts.values()) - 1)}"
         lod_nodes.append(w.node(f"lod{k}", None, extras={"triangles": count, "sourceLod": src, "simplified": False},
@@ -760,8 +820,20 @@ def write_glb(look: Look, path: Path, build: str, paint: Painter | None = None) 
     if points:
         rig["points"] = points
     unit["rig"] = rig
+    more, tops = None, []
+    if figure is not None:
+        names = figure.write(path.with_name(f"{key}.clips.glb"), moves.of(look.name), build, key)
+        if names:
+            unit["clips"] = {"format": 1, "file": f"{key}.clips.glb", "fps": clips.FPS, "names": names}
+        joints, top = figure.nodes(w)
+        bind = figure.bind()
+        flat = lambda a: a.transpose(0, 2, 1).reshape(-1, 16).astype(np.float32)
+        more = {"skins": [{"joints": joints, "skeleton": top, "inverseBindMatrices": w._add(flat(bind), None, "MAT4", 5126),
+                           "extras": {"bindToIdle": w._add(flat(np.repeat(np.eye(4)[None], len(joints), 0)), None, "MAT4", 5126),
+                                      "matrices": "column-major, figure frame (x forward, y up, z right)", "positions": "bind"}}]}
+        tops = [top]
     root = w.node("unit", None, extras=unit, children=lod_nodes)
-    w.write(path, roots=[root], extras={"game": "r6siege", "gameBuild": build, "unit": key, "scale": 1, "version": 1})
+    w.write(path, roots=[root, *tops], more=more, extras={"game": "r6siege", "gameBuild": build, "unit": key, "scale": 1, "version": 1})
     data = path.read_bytes()
     unit.update({"file": path.name, "sha256": hashlib.sha256(data).hexdigest(),
                  "fingerprint": hashlib.sha256(json.dumps(
@@ -777,8 +849,15 @@ def build(cache: Path, out: Path, only: list[str] | None = None, build_id: str =
     The pack. With `banks` (the installation's texture banks) each model is drawn with its look's colour maps;
     without, untextured, and the pack says why (`no_textures`).
     """
-    lib = level.Library(cache, kinds=KINDS)
+    from . import clips, gadgets  # they build on this module
+
+    lib = level.Library(cache, kinds=tuple(dict.fromkeys(KINDS + gadgets.KINDS + clips.KINDS)))
     ops = operators(lib)
+    try:
+        moves, no_clips = clips.Movements(lib, gadgets.definitions(lib)), ""
+    except (ValueError, KeyError, struct.error, IndexError) as e:  # another season's files: the figures without movements
+        moves, no_clips = None, f"{type(e).__name__}: {e}"
+        print(f"no movements: {no_clips}", flush=True)
     uni = looks(lib, UNIFORM, ops)
     hg = looks(lib, HEADGEAR, ops)
     op_of = {n: o for o, n in sorted(ops.items(), reverse=True)}
@@ -798,14 +877,17 @@ def build(cache: Path, out: Path, only: list[str] | None = None, build_id: str =
             if "body" not in look.parts:
                 failed[key] = "no body found"
                 continue
-            units[key] = write_glb(look, out / f"{key}.glb", build_id, paint)
+            units[key] = write_glb(look, out / f"{key}.glb", build_id, paint, moves)
             print(f"  {name}: {', '.join(look.parts)}; {units[key]['tris'][0]} triangles, "
                   f"{units[key]['textured']} colour maps, "
-                  f"{len(units[key]['rig'].get('points', {}))} joints", flush=True)
-        except (ValueError, KeyError, struct.error) as e:
+                  f"{len(units[key]['rig'].get('points', {}))} joints, "
+                  f"{len(units[key].get('clips', {}).get('names', {}))} movements", flush=True)
+        except (ValueError, KeyError, struct.error, IndexError) as e:
             failed[key] = f"{type(e).__name__}: {e}"
     pack = {"format": "3dheat-model-pack", "version": 1, "game": "r6siege", "gameBuild": build_id,
             "source": f"heat3d-r6-maps {__version__}", "units": units}
+    if no_clips:
+        pack["noClips"] = no_clips
     if failed:
         pack["failed"] = failed
     pack["textures"] = {"read": len([v for v in paint._images.values() if v]),

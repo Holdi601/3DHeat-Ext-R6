@@ -193,8 +193,10 @@ class Writer:
                            "extensions": {"EXT_mesh_gpu_instancing": {"attributes": attrs}}, "extras": extras})
         return len(self.nodes) - 1
 
-    def write(self, path: str | Path, extras: dict | None = None, roots: list[int] | None = None) -> int:
-        """`roots`: the scene's top nodes (default: every node, for flat files)."""
+    def write(self, path: str | Path, extras: dict | None = None, roots: list[int] | None = None,
+              more: dict | None = None) -> int:
+        """`roots`: the scene's top nodes (default: every node, for flat files); `more`: further top-level lists (skins,
+        animations)."""
         doc = {
             "asset": {"version": "2.0", "generator": "heat3d-r6-maps"},
             "scene": 0,
@@ -204,7 +206,10 @@ class Writer:
             "accessors": self.accessors,
             "bufferViews": self.views,
             "buffers": [{"byteLength": len(self.blob)}],
+            **(more or {}),
         }
+        if not self.meshes:
+            del doc["meshes"]
         if self.materials:
             doc["materials"] = self.materials
         if self.images:

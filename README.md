@@ -215,7 +215,10 @@ was worked out: on attempts and reinforcements the player, on marks the
 shooter, on gadget rows the gadget's type.
 
 Drone and gadget rows: `gadgetType`, what the object is. A drone is the
-drone (sure). A gadget is one of its owner's two deployables (secondary
+drone (sure). A gadget is named by the type its object was created with
+(`inferred` 1.0; 93% of the gadget rows of 19 matches), where
+`heat3d-r6-maps gadgets --names` has read the types from your own installation once
+([Gadgets](#gadgets)). Without it, or for a type it does not name, it is one of its owner's two deployables (secondary
 gadget and ability), told by how it moved: one that flew is the thrown one,
 one that stayed the placed one (`inferred` 0.6-0.7); where both are placed
 the two names are joined with ` / `.
@@ -291,7 +294,20 @@ hatch, barricade), the level's slot (`slot`), since when it was being put up
 (`from`, match seconds) and the team's reinforcements left (`left`);
 `placedX/Y/Z` is where it stands. Effect rows (`effect_start`): `detail` holds
 the `effect` and, where the game names one, its `radius` in metres. When a
-smoke, gas or fire ends is not in the recording, so there is no `effect_end`.
+smoke grenade's cloud ends is not in the recording, so there is no `effect_end`; Smoke's gas, Goyo's
+fire and Grim's bees are objects of their own, whose `ability_object_end` is their end.
+
+Ability rows, the same in every 3DHeat converter. `text` is the gadget's or ability's id (its name in lower case
+with dashes: `kiba-barrier`), `item` its name:
+
+| `event` | what |
+|---|---|
+| `ability` | a gadget or ability is used, at the player: beside each `ability_use`, and each `gadget_deploy` but a drone's. `toX/Y/Z` where its object came to rest, `toFrom` `paired` (the object of that type and player that appeared with the use); empty where no object goes with it |
+| `cast_start` | a reinforcement or barricade is begun (`text` `reinforce`, `barricade`), at the player; `toX/Y/Z` where it stands, `toFrom` `recorded` |
+| `ability_object` | a gadget's object, a row where it appears and each time it moves: `value` its number in the round, x, y, z its place, `inferred` 1.0 by its type, 0.9 by its owner's use. `detail` `{"role": ...}` for what a gadget lets out: `projectile`, `cloud` (gas; Fenrir's a cell each), `fire`, `swarm`, `barrier`, `plate`, `patch`, `charge`, `panel`; `dropped` for a scanner or shield lying where its owner died |
+| `ability_object_end` | it left the game, at its last place; `detail` `why` where the owner's item says so |
+
+What a use was aimed at, and whom it affected, is not in the recording.
 
 The container's `level` member (`<match>.level.json`, format
 `heat3d-level-changes`): per round a list of `changes` in time order. `fit`:
@@ -319,7 +335,7 @@ named after it on its own rows (`gadgetType`, `inferred` 0.9); a drone's
 Events: `position`, `drone`, `gadget`, `kill`, `death`, `plant_start`,
 `plant`, `plant_interrupted`, `defuse_start`, `defuse`, `defuse_interrupted`,
 `reinforce`, `barricade`, `effect_start`, `round_end`, `impact`, `shot`, `reload`, `ability_use`,
-`gadget_deploy`, `gadget_destroyed`, `gadget_pickup`.
+`gadget_deploy`, `gadget_destroyed`, `gadget_pickup`, `ability`, `cast_start`, `ability_object`, `ability_object_end`.
 
 ## Shots, abilities and gadgets
 
@@ -340,6 +356,10 @@ charges and 166 deploys (82 of them drones); the per-player gadget deploys
 agree with each team's count of that gadget left in 46 of 53 cases; in the
 others the team's count also drops when a carrier dies. Shots have no
 direction or target here: what a shot hit is not read.
+
+In 9% of the uses that tree hangs under another player's record. Such a use (its item is not in that player's
+loadout) is given to the player whose operator's copy of the item appeared within 4.5 seconds, else to the only one
+whose ability it is. Likewise the body's type names the operator played, where the picks say otherwise.
 
 ## Bomb sites
 
@@ -600,9 +620,33 @@ data       kind d7b5c478 in the texture banks (`*textures*.forge`, whose
            mip chain's tail from some mip down
 ```
 
+**Movements.** Beside each model stands `<operator>.clips.glb`: the game's own clips on the operators' shared
+skeleton at 15 keys a second, and `clips` in the unit names them: `idle`, `walk`, `run`, `sprint`, `crouch`,
+`prone`, `death` ... and `cast:<id>` for the operator's gadgets (`castWall:<id>` where the game has another one on a
+wall), each with its seconds, whether it loops, `layer` (only the upper body) and `mappedFrom`, the game's own state
+and clip. A gadget without a clip of its own is left out; a thrown one takes the throw every operator shares. The
+moment of a clip at which a grenade leaves the hand is not read. The records' layout is described in
+`heat3d_ext_r6/maps/clips.py`.
+
 The operators share one skeleton: the joints are picked by their bones' name
 hashes. A few models (headgear) are stored with y up and are stood up.
 The models stay on your machine for your personal analysis.
+
+### Gadgets
+
+```
+heat3d-r6-maps gadgets --cache <out>/.unpacked --out <folder> [--pack <operators' pack>] [--names] [--game <folder>] [--oodle <dll>]
+```
+
+Writes the gadgets as units of a model pack (`kind: gadget`, the thing as it stands in the world), the icons of
+gadgets, abilities and operators, and `gadgets.json`: each item record with its operator, and the layers of each
+gadget's explosion (what, amount, inner and outer radius) with the record and byte they were read from. A layer's kind
+is named where the game's use of it is clear (`damage`, `flash`); `emp`, `concussion` and `smoke` are inferred from the
+gadgets that have them, the rest stay numbers. The radii fit the replays: all 26 Nitro Cell kills in 19
+matches lie inside its outer radius. How long a gadget lasts and how many an operator carries
+were not found in the archives. `--names` also keeps the table of which record is whose copy of which item in the program's
+data folder (`r6-things.json`, or the file `HEAT3D_R6_THINGS` names), where the replay reader finds it. The records'
+layout is described in `heat3d_ext_r6/maps/gadgets.py`.
 
 ## Watcher
 

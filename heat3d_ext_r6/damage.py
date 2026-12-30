@@ -399,8 +399,8 @@ EFFECTS = {"Smoke Grenade": "smoke", "Remote Gas Grenade": "gas", "Volcán Canis
            "Impact EMP Grenade": "emp", "Frag Grenade": "frag", "Impact Grenade": "frag", "Nitro Cell": "frag",
            "Breach Charge": "breach", "Hard Breach Charge": "breach", "Exothermic Charge": "breach",
            "S.E.L.M.A. Aqua Breacher": "breach", "X-KAIROS Pellet": "breach", "BU-GI Auto Breacher": "breach"}
-#: A blast's hits on the level are written within this many ticks of the gadget's removal.
-BLAST = 60
+#: A blast's hits on the level are written within this many seconds of the gadget's removal.
+BLAST = 2.0
 
 
 @dataclass
@@ -414,11 +414,12 @@ class Effect:
     radius: float | None
 
 
-def effects(hits: list[Hit], gadgets: list[tuple[int, str, int, int | None]], tracks: dict[int, list[tuple]]) -> list[Effect]:
+def effects(hits: list[Hit], gadgets: list[tuple[int, str, int, int | None]], tracks: dict[int, list[tuple]],
+            apart=lambda a, b: (a - b) / 30) -> list[Effect]:
     """
     Each gadget that went off: a gadget's object is removed in the moment it
     does, where it lies. `gadgets`: (object, name, tick of its use, tick it
-    was removed). When a cloud or a fire ends is not in the recording: no
+    was removed); `apart`: the seconds from its second tick to its first. When a cloud or a fire ends is not in the recording: no
     object follows the one that went off.
     """
     blasts: dict[int, list[Hit]] = {}
@@ -430,7 +431,7 @@ def effects(hits: list[Hit], gadgets: list[tuple[int, str, int, int | None]], tr
         track = tracks.get(obj)
         if not kind or removed is None or removed < used or not track:
             continue
-        near = [h for h in blasts.get(obj, []) if abs(h.tick - removed) <= BLAST]
+        near = [h for h in blasts.get(obj, []) if abs(apart(h.tick, removed)) <= BLAST]
         shape = [kinds().get(h.kind, {}) for h in near]
         r = max((s.get("r") or max(s.get("box", (0,))) for s in shape), default=0) or None
         last = track[-1]

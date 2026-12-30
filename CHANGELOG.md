@@ -20,6 +20,21 @@
   brick through where the mask is darkest first as a vertex turns from plaster to brick (chips widening), instead of
   fading brick over the whole wall. Readers that do not know the entry skip it (slot -1) and draw as before.
 
+- Gadgets in use as rows: `ability` (each use, with where the thing came to rest), `cast_start` (a reinforcement or
+  barricade begun), `ability_object` and `ability_object_end` (every gadget, projectile, gas cloud, fire, swarm and
+  barrier: where it is, along its flight, and when it is gone), in the columns every 3DHeat converter uses.
+- Gadget objects are named by the type they were created with instead of by how they moved, once
+  `heat3d-r6-maps gadgets --names` has read the types from your installation; Smoke's gas, Goyo's fire, Azami's
+  barriers, Grim's bees and Ace's plates are told apart from their canisters.
+- A use whose item hangs under another player's record goes to the player it belongs to (9% of the uses), the operator
+  is the one whose body the player wore, and after a change of operator the ability is the new operator's.
+- A use finds its gadget's object in every recording: the time allowed between them is counted in seconds, no longer in
+  ticks, of which recordings write 29 to 485 a second. In the fast ones most objects went without their use.
+- Operator models move: their vertices hang on the operators' skeleton and `<operator>.clips.glb` holds the game's
+  own clips (standing, walking, running, crouching, prone, dying, and using each gadget).
+- New command `gadgets`: the gadgets' models, their and the abilities' icons, and the radii and damage of explosions,
+  each with the record and byte it was read from.
+
 - Surfaces in the colours the level paints them: an entity's tint record (four colours per material; 0.73 grey
   changes nothing) multiplies the colour map (the first colour; a two-layer material's first layer) and a two-layer
   material's second layer (the third colour). Greyscale plaster, paint and floor markings were grey or white before;

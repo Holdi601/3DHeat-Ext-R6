@@ -40,6 +40,7 @@ game, not why.
 from __future__ import annotations
 
 import math
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 
@@ -131,14 +132,29 @@ def drones(players, life: dict[int, Life]) -> None:
                 p.objects[o] = "drone"
 
 
-def classify(players, life: dict[int, Life], roles: dict[int, str] | None = None) -> dict[int, Unit]:
+#: An item whose object is more than a gadget: its (unitType, unitKind).
+UNIT_OF = {"Drone": ("drone", "drone"), **{name: (t, kind) for t, kind, name in OWN.values()},
+           "Black Eye": ("black-eye", "camera"), "Bulletproof Camera": ("bulletproof-camera", "camera"),
+           "Argus Launcher": ("argus", "camera"), "Pest Launcher": ("pest", "pest")}
+
+
+def _typed(thing, owner: str, lf: Life) -> Unit:
+    """A unit whose type id names it (`things.py`)."""
+    typ, kind = UNIT_OF.get(thing.item, (slug(thing.item), "gadget"))
+    return Unit(kind, typ, thing.item, owner, lf)
+
+
+def classify(players, life: dict[int, Life], roles: dict[int, str] | None = None,
+             things: dict | None = None) -> dict[int, Unit]:
     """
     What each player's non-body object is. A drone-sized object the stream
     walker (`round._link`) took for a gadget (few samples) becomes a drone in
     the player's objects (`objects[obj] = "drone"`), and a drone-kind object
-    that is an operator's camera (Evil Eye) a gadget.
+    that is an operator's camera (Evil Eye) a gadget. Where an object's type id
+    names it (`things`: object -> `things.Thing`), that is what it is.
     """
     roles = roles or {}
+    things = things or {}
     attackers = {p.name for p in players if roles.get(p.team) == "attack"}
     sig = Counter(life[o].full for p in players for o, k in p.objects.items()
                   if k != "operator" and o in life and _drone_like(life[o])
@@ -151,7 +167,10 @@ def classify(players, life: dict[int, Life], roles: dict[int, str] | None = None
             if k == "operator":
                 continue
             lf = life.get(o) or Life()
-            if _drone_like(lf):
+            if o in things:
+                unit = _typed(things[o], p.name, lf)
+                p.objects[o] = "drone" if unit.kind == "drone" else "gadget"
+            elif _drone_like(lf):
                 if lf.full == standard or op not in OWN:
                     unit = Unit("drone", "drone" if lf.full == standard or standard is None else "ability-drone",
                                 "Drone" if lf.full == standard or standard is None else "", p.name, lf)
@@ -169,8 +188,9 @@ def classify(players, life: dict[int, Life], roles: dict[int, str] | None = None
     return out
 
 
-def _slug(name: str) -> str:
-    s = "".join(c.lower() if c.isalnum() else "-" for c in name)
+def slug(name: str) -> str:
+    s = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    s = "".join(c.lower() if c.isalnum() else "-" for c in s)
     while "--" in s:
         s = s.replace("--", "-")
     return s.strip("-")
@@ -208,11 +228,11 @@ def fill(cols: dict[str, list], units: dict[int, Unit], seconds, offset: float,
             if g in SIGNED:  # a guess the packets do not back: the owner's secondary gadget, never a camera
                 g = kit.get(u.owner, {}).get("gadget") or g
                 cols["gadgetType"][i] = g
-                typ = _slug(g)
+                typ = slug(g)
             elif g in CAMERAS:
                 kind, typ = "camera", CAMERAS[g]
             else:
-                typ = _slug(g)
+                typ = slug(g)
         cols["unitKind"][i] = kind
         cols["unitType"][i] = typ
         cols["unitOwner"][i] = u.owner

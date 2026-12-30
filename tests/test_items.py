@@ -129,11 +129,17 @@ def test_a_use_names_the_gadget_object_it_put_out():
     deploy = items.Use("gadget_deploy", 30, "alpha", GRENADE, 1, None, CHARGE1, True)
     gone = items.Use("gadget_destroyed", 40, "alpha", GRENADE, 1, None, CHARGE1)
     shot = items.Use("shot", 31, "alpha", RIFLE, 1, 10)
-    r = SimpleNamespace(uses=[deploy, gone, shot], players=[pl], tracks={2: track, 3: far, 1: []}, hits=[])
+    r = SimpleNamespace(uses=[deploy, gone, shot], players=[pl], tracks={2: track, 3: far, 1: []}, hits=[], things={}, apart=lambda a, b: (a - b) / 30)
     used_by, use_track, uses = output.match_uses(r)
     assert used_by == {2: deploy}
     assert use_track[id(deploy)] == 2 and use_track[id(gone)] == 2 and id(shot) not in use_track
     assert [u.kind for u in uses] == ["gadget_deploy", "shot", "gadget_destroyed"]
+    # A recording that writes 485 ticks a second: the same use, a second after its object appeared.
+    deploy.tick, gone.tick = 25 + 485, 25 + 600
+    assert output.match_uses(r)[0] == {3: deploy}
+    r.apart = lambda a, b: (a - b) / 485
+    r.tracks[3] = [(9000, 9.0, 9.0, 0.0, 0.0, 0x80, 60)]
+    assert output.match_uses(r)[0] == {2: deploy}
 
 
 def test_a_gadget_is_named_by_the_damage_it_did():
@@ -145,7 +151,7 @@ def test_a_gadget_is_named_by_the_damage_it_did():
     threw = items.Use("gadget_deploy", 31, "alpha", stun, 1, None, None, True)
     put = items.Use("gadget_deploy", 44, "alpha", breacher, 1, None, None, True)
     hole = damage.Hit(60, 9, (0.0, 0.0, 0.0), 2, 0x5C9F2F26CD, box=(0.75, 0.3, 1.0))
-    r = SimpleNamespace(uses=[threw, put], players=[pl], tracks={2: near, 3: late}, hits=[hole])
+    r = SimpleNamespace(uses=[threw, put], players=[pl], tracks={2: near, 3: late}, hits=[hole], things={}, apart=lambda a, b: (a - b) / 30)
     assert output.told_by_damage(r) == {2: "BU-GI Auto Breacher"}
     used_by = output.match_uses(r)[0]
     assert (used_by[2], used_by[3]) == (put, threw)

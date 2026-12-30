@@ -108,6 +108,13 @@ def data() -> dict:
 
 
 @lru_cache(maxsize=None)
+def own_ability(name: str) -> int | None:
+    """The item id of the ability only this operator has; None where the catalogue lists none or several."""
+    ids = {d["name"]: int(i) for i, d in data()["items"].items() if d.get("kind") == "ability" and d.get("operators") == [name]}
+    return next(iter(ids.values())) if len(ids) == 1 else None
+
+
+@lru_cache(maxsize=None)
 def operator(name: str | None) -> dict:
     """An operator's entry by name (accents and case ignored), {} when unknown."""
     key = norm(name)

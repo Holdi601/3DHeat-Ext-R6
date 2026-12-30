@@ -22,7 +22,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from . import __version__, callouts, catalog, damage, game, heat3d_check, impacts, items, keep, mapside, sites, stance, units
+from . import __version__, callouts, catalog, damage, game, heat3d_check, impacts, items, keep, mapside, sites, stance, things, units
 from .round import Round
 
 #: Columns from the catalogue on every row of a player (what they play and carry in the round).
@@ -42,6 +42,11 @@ UNIT = ("unitKind", "unitType", "unitOwner")
 #: How a player holds themselves (`stance.py`), the names every 3DHeat converter uses: `crouch` how far down to a crouch
 #: (0-1), `prone` how far from there to lying on the belly (0-1), `lean` -1 to their left, 1 to their right, `aiming` how far the sights are up (0-1); `stance`
 #: the word for it. Empty where the recording's are not found.
+#: The shared ability columns (every 3DHeat converter's names): `text` the ability's or gadget's id (its name in lower
+#: case with dashes, the catalogue's), `value` (an `ability_object`'s entity number), `toX/Y/Z` where it went,
+#: `toFrom` whether that is the recording's own word (`recorded`) or found by time and owner (`paired`).
+ABILITY = ("text", "toFrom")
+ABILITY_NUM = ("value", "toX", "toY", "toZ")
 POSTURE = ("crouch", "prone", "lean", "aiming")
 #: Round outcome words (`roundEndReason`) by the reader's win condition.
 REASONS = {"eliminated": "elimination", "defuser disabled": "defuser disabled",
@@ -65,16 +70,19 @@ HINTS = {
         "extra": ["event", "round", "roundTime", "clock", "phase", "side", "operator", *GEAR, *WEAPON, "pawn",
                   "track", "gadgetType", "other", "otherOperator", "headshot", "won", "matchWon", "roundEndReason", "site", "callout",
                   "teamAlive", "enemyAlive", "state_planted", "surface", "markKind", "markClass", *BY, *USE, *USE_NUM,
-                  "inferred", "detail", "entity", "mapSide", "mapSideFrom", *UNIT, "unitRemoved", "stance", *POSTURE],
+                  "inferred", "detail", "entity", "mapSide", "mapSideFrom", *UNIT, "unitRemoved", "stance", *POSTURE,
+                  *ABILITY, *ABILITY_NUM],
     },
 }
 
 FLOAT32 = ("x", "y", "z", "yaw", "dirX", "dirY", "dirZ", "roundTime", "clock", "headshot", "won", "matchWon",
-           "teamAlive", "enemyAlive", "state_planted", "inferred", *USE_NUM, "unitRemoved", *POSTURE)
+           "teamAlive", "enemyAlive", "state_planted", "inferred", *USE_NUM, "unitRemoved", *POSTURE, "toX", "toY", "toZ")
+#: An entity number needs more digits than a float32 has.
+FLOAT64 = ("value",)
 INT16 = ("team", "round")
 STRINGS = ("match", "player", "track", "teamName", "side", "operator", *GEAR, *WEAPON, "event", "pawn", "gadgetType", "other",
            "otherOperator", "phase", "site", "callout", "roundEndReason", "surface", "markKind", "markClass", *BY, *USE,
-           "detail", *UNIT, "stance")
+           "detail", *UNIT, "stance", *ABILITY)
 
 #: How a kind of object's samples are named in `event`: only the body is the player's position.
 EVENT_OF = {"operator": "position", "drone": "drone", "gadget": "gadget"}
@@ -82,10 +90,9 @@ EVENT_OF = {"operator": "position", "drone": "drone", "gadget": "gadget"}
 NOT_READ = [
     "attachments (sights, barrels, grips): the weapon's record holds small numbers, not named ids",
     "health and damage: not found in the object updates yet",
-    "what each placed or thrown gadget object is: not written; a gadget object that appears as its owner uses a "
-    "gadget or ability (`items.py`) is named after it (`inferred` 0.9), otherwise `gadgetType` names it from the "
-    "owner's loadout and whether it flew (thrown) or stayed (placed), `inferred` the confidence, both names where "
-    "that cannot tell",
+    "a gadget object whose type the installed game's files no longer name (an older season's): named after the gadget its "
+    "owner used as it appeared (`inferred` 0.9), else from the owner's loadout and whether it flew or stayed "
+    "(`inferred` the confidence); every other gadget object is named by its own type id (`inferred` 1)",
     "a shot's direction and what it hit: the shots are counted from the ammunition (`shot` rows), not traced",
     "who made a mark on the level: worked out from who faced it as it appeared (`byPlayer`, `inferred` the "
     "confidence); the weapon only where that player's kill in the same moment names it",
@@ -95,8 +102,9 @@ NOT_READ = [
     "the number of defenders who stood still)",
     "a barricade falling: every hit on it is read, its fall is not; it counts as down once it had taken what fells one "
     "(3 blows, 20 bullets: measured), or from the last hit before somebody first went through it",
-    "when a smoke, gas or fire ends: a gadget's object leaves the game as it goes off (`effect_start`) and nothing "
-    "in the recording stands for the cloud, so there is no `effect_end`",
+    "when the smoke of a smoke grenade ends: nothing in the recording stands for it (Smoke's gas, Goyo's fire, Grim's "
+    "bees and Fenrir's gas are objects of their own: `ability_object` rows, `ability_object_end` when they go)",
+    "whether a device is switched on, an ability's effect on another player (blinded, slowed, scanned): not found",
     "camera use and doors: kept only as other objects' positions (entities: id, tick, checked position; what each "
     "object is, is not read)",
     "a drone taken over by Mozzie's pest: the drone keeps its first owner (`unitOwner`); why a unit left the game "
@@ -135,6 +143,9 @@ def gear(pl) -> dict[str, str]:
         slots.setdefault("gadget", rest[-1].id)
         if len(rest) > 1:
             slots.setdefault("ability", rest[0].id)
+    # The loadout can still be the first pick's after a change of operator: the ability is then the operator's own.
+    if pl.operator and pl.operator not in catalog.item(slots.get("ability")).get("operators", [pl.operator]):
+        slots["ability"] = catalog.own_ability(pl.operator) or slots["ability"]
     for slot in ("primary", "secondary", "gadget", "ability"):
         name, d = label(slots.get(slot))
         out[slot] = name
@@ -169,6 +180,11 @@ def gadget_type(kit: dict[str, str], track: list) -> tuple[str, float]:
     return f"{g} / {a}", float("nan")
 
 
+def told_by_type(r: Round) -> dict[int, str]:
+    """The players' objects whose type id names them (`things.py`)."""
+    return {o: r.things[o].item for p in r.players for o in p.objects if o in r.things}
+
+
 def told_by_damage(r: Round) -> dict[int, str]:
     """
     The gadgets named by the damage they did: most kinds of damage are one
@@ -192,8 +208,12 @@ def told_by_damage(r: Round) -> dict[int, str]:
 
 
 #: A gadget's object appears up to ~4 s before its use is counted (it is in hand, primed or being placed)
-#: and up to ~1 s after: ticks.
-APPEAR_BEFORE, APPEAR_AFTER = 150, 40
+#: and up to ~1 s after. In seconds: recordings write 29 to 485 ticks a second.
+APPEAR_BEFORE, APPEAR_AFTER = 4.5, 1.3
+
+
+#: An object that moved less than this (metres) since its last row has none of its own.
+MOVED = 0.02
 
 
 def match_uses(r: Round) -> tuple[dict[int, items.Use], dict[int, int], list[items.Use]]:
@@ -209,7 +229,7 @@ def match_uses(r: Round) -> tuple[dict[int, items.Use], dict[int, int], list[ite
     uses = list(r.uses)
     drone_id = int(catalog.data().get("drone") or 0) or None
     by_name = {p.name: p for p in r.players}
-    told = told_by_damage(r)
+    told = {**told_by_damage(r), **told_by_type(r)}
     used_by: dict[int, items.Use] = {}
     use_track: dict[int, int] = {}
     for pl in r.players:
@@ -234,7 +254,7 @@ def match_uses(r: Round) -> tuple[dict[int, items.Use], dict[int, int], list[ite
                 continue
             if obj in told and told[obj] != label(u.item)[0]:
                 continue
-            dt = track[0][0] - u.tick
+            dt = r.apart(track[0][0], u.tick)
             if -APPEAR_BEFORE <= dt <= APPEAR_AFTER and (best is None or abs(dt) < best[0]):
                 best = (abs(dt), obj)
         if best is not None:
@@ -246,7 +266,7 @@ def match_uses(r: Round) -> tuple[dict[int, items.Use], dict[int, int], list[ite
 
 def going_off(r: Round, used_by: dict[int, items.Use]) -> list[damage.Effect]:
     return damage.effects(r.hits, [(o, label(u.item)[0], u.tick, r.life[o].removed if o in r.life else None)
-                                   for o, u in used_by.items()], r.tracks)
+                                   for o, u in used_by.items()], r.tracks, r.apart)
 
 
 def level_changes(r: Round, number: int, offset: float) -> dict:
@@ -256,7 +276,7 @@ def level_changes(r: Round, number: int, offset: float) -> dict:
     except Exception:  # noqa: BLE001  (said once already, by `_rows`)
         used_by = {}
     bodies = {o: p.name for p in r.players for o in p.objects}
-    told = told_by_damage(r)
+    told = {**told_by_damage(r), **told_by_type(r)}
 
     tracks = [r.tracks[o] for p in r.players for o, kind in p.objects.items() if kind == "operator" and o in r.tracks]
 
@@ -280,7 +300,7 @@ def _team_names(r: Round) -> dict[int, str]:
 
 def _rows(r: Round, number: int, offset: float, match: str,
           match_won: dict[str, float] | None = None) -> tuple[dict[str, list], dict[str, list]]:
-    cols: dict[str, list] = {c: [] for c in ("time", *FLOAT32, *INT16, *STRINGS, "entity")}
+    cols: dict[str, list] = {c: [] for c in ("time", *FLOAT64, *FLOAT32, *INT16, *STRINGS, "entity")}
     side = r.roles
     names = _team_names(r)
     match_won = match_won or {}
@@ -316,7 +336,8 @@ def _rows(r: Round, number: int, offset: float, match: str,
             normal: tuple[float, float, float] | None = None, mark=None, callout: str = "",
             inferred: float = float("nan"), by: tuple[str, str, str, str] | None = None, track: str = "",
             gadget: str = "", use: items.Use | None = None,
-            placed: tuple[float, float, float] | None = None, mark_class: str = "") -> None:
+            placed: tuple[float, float, float] | None = None, mark_class: str = "", text: str = "",
+            value: float = float("nan"), to: tuple[float, float, float] | None = None, to_from: str = "") -> None:
         held = r.stances.get(entity) if pawn == "operator" else None
         level, lean, aiming = held.at(tick) if held else (float("nan"),) * 3
         cols["stance"].append(stance.name_of(level))
@@ -384,6 +405,10 @@ def _rows(r: Round, number: int, offset: float, match: str,
             cols[k].append(v)
         cols["detail"].append(detail)
         cols["entity"].append(entity)
+        cols["text"].append(text), cols["value"].append(value)
+        for k, v in zip(("toX", "toY", "toZ"), to or (float("nan"),) * 3):
+            cols[k].append(v)
+        cols["toFrom"].append(to_from if to is not None else "")
 
     body: dict[str, tuple[int, list]] = {}
     tl = r.callouts
@@ -406,7 +431,7 @@ def _rows(r: Round, number: int, offset: float, match: str,
     except Exception as e:  # noqa: BLE001  (a gadget not matched to its object never costs the round)
         print(f"  round {number}: gadget objects not matched to uses ({type(e).__name__}: {e})", file=sys.stderr)
         used_by, use_track, uses = {}, {}, list(r.uses)
-    told = told_by_damage(r)
+    told = {**told_by_damage(r), **told_by_type(r)}
     for pl in r.players:
         for obj, kind in sorted(pl.objects.items(), key=lambda kv: (r.tracks.get(kv[0]) or [(1 << 40,)])[0][0]):
             track = r.tracks.get(obj, [])
@@ -498,6 +523,11 @@ def _rows(r: Round, number: int, offset: float, match: str,
                 elif e.kind == "reinforce":  # the team's reinforcements left after this one
                     detail = json.dumps({"left": int(e.text)}) if (e.text or "").isdigit() else ""
                 f = e.fitted
+                if f is not None and f.start < e.tick:  # it is recorded when they began, and on which slot
+                    b = at(e.player, f.start) or s
+                    add(f.start, b[1], b[2], b[3], raw_yaw(b), by_name[e.player], "cast_start", "operator",
+                        body[e.player][0], callout=callout_of(e.player, f.start), text=e.kind, to=(f.x, f.y, f.z),
+                        to_from="recorded", inferred=e.confidence if e.confidence is not None else float("nan"))
                 if f is not None:  # which wall, hatch or opening, and since when it was being put up
                     detail = json.dumps({"what": f.kind, "slot": str(f.entity), "from": round(offset + (r.seconds(f.start) or 0.0), 2),
                                          **({"left": int(e.text)} if (e.text or "").isdigit() else {})})
@@ -525,6 +555,42 @@ def _rows(r: Round, number: int, offset: float, match: str,
         add(u.tick, s[1], s[2], s[3], raw_yaw(s), by_name[u.player], u.kind, "operator", body[u.player][0],
             callout=callout_of(u.player, u.tick), use=u, placed=rest,
             detail=json.dumps({"object": track_name[obj]}) if obj in track_name else "")
+        name = label(u.item)[0]
+        if u.kind == "ability_use" or u.kind == "gadget_deploy" and by_name[u.player].objects.get(obj) != "drone":
+            # The shared ability row. That the object is this use's goes by its type, its owner and the time.
+            add(u.tick, s[1], s[2], s[3], raw_yaw(s), by_name[u.player], "ability", "operator", body[u.player][0],
+                callout=callout_of(u.player, u.tick), use=u, text=units.slug(name), to=rest, to_from="paired")
+
+    # Every thing a gadget is or makes, where it was and when it went (`things.py`).
+    gone = {use_track[id(u)]: u.kind for u in uses if u.kind in ("gadget_destroyed", "gadget_pickup") and id(u) in use_track}
+    # Where the type names nothing, a thing is the item its owner used as it appeared (`match_uses`).
+    by_use = {o: things.Thing(0, label(u.item)[0], u_pl.operator or "", "") for o, u in used_by.items()
+              if o not in r.things and (u_pl := r.owner(o)) is not None and u_pl.objects[o] == "gadget"}
+    for obj, th in sorted({**by_use, **r.things}.items()):
+        sure = 0.9 if obj in by_use else 1.0
+        track = r.tracks.get(obj)
+        pl = r.maker(obj)
+        if not track or units.UNIT_OF.get(th.item, ("", ""))[1] == "drone" or th.role == "panel" and not th.operator:
+            continue
+        text = units.slug(th.item)
+        # What a player carried (a scanner, a shield) stands in the world from their death on: dropped, not in use.
+        dropped = not th.role and pl is not None and obj not in used_by and pl.name in deaths and r.apart(track[0][0], deaths[pl.name]) >= -0.2
+        role = "dropped" if dropped else th.role
+        detail = json.dumps({"role": role}) if role else ""
+        last = None
+        for tick, x, y, z, *_ in track:
+            if last is not None and math.dist(last, (x, y, z)) < MOVED:
+                continue
+            last = (x, y, z)
+            add(tick, x, y, z, float("nan"), pl, "ability_object", "gadget", obj, text=text, value=float(obj), gadget=th.item,
+                inferred=sure, detail=detail, track=track_name.get(obj, ""), callout=callout_near(x, y, z))
+        lf = r.life.get(obj) or r.made_life.get(obj)
+        if lf is not None and lf.removed is not None and lf.removed >= track[-1][0]:
+            why = {"gadget_pickup": "picked up", "gadget_destroyed": "used up or destroyed"}.get(gone.get(obj, ""))
+            add(lf.removed, *track[-1][1:4], float("nan"), pl, "ability_object_end", "gadget", obj, text=text,
+                value=float(obj), gadget=th.item, inferred=sure, track=track_name.get(obj, ""), callout=callout_near(*track[-1][1:4]),
+                detail=json.dumps({**({"role": role} if role else {}), **({"why": why} if why else {})})
+                if role or why else "")
 
     # Gadgets going off (`damage.effects`): the object leaves the game as it does, at the place it lay.
     for fx in going_off(r, used_by):
@@ -582,6 +648,9 @@ def table(cols: dict[str, list]) -> pa.Table:
     order = np.argsort(np.asarray(cols["time"], dtype=np.float64), kind="stable")
     arrays = [pa.array(np.asarray(cols["time"], dtype=np.float64)[order])]
     fields = [pa.field("time", pa.float64())]
+    for c in FLOAT64:
+        arrays.append(pa.array(np.asarray(cols[c], dtype=np.float64)[order]))
+        fields.append(pa.field(c, pa.float64()))
     for c in FLOAT32:
         arrays.append(pa.array(np.asarray(cols[c], dtype=np.float32)[order]))
         fields.append(pa.field(c, pa.float32()))

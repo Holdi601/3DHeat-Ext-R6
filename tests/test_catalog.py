@@ -84,3 +84,15 @@ def test_marks_with_surface_and_normal():
     assert (m.tick, m.surface, m.kind) == (7, 407193681622, 9890127690)
     assert (m.x, m.y, m.z) == (1.0, 2.0, 3.0)
     assert abs(m.nx) < 1e-6 and abs(m.ny - 1) < 1e-6 and abs(m.nz) < 1e-6
+
+
+def test_the_ability_after_a_change_of_operator_is_the_new_operators():
+    from types import SimpleNamespace
+
+    selma = catalog.own_ability("Ace")
+    assert catalog.item(selma)["name"] == "S.E.L.M.A. Aqua Breacher" and catalog.own_ability("nobody") is None
+    items = [SimpleNamespace(id=selma, obj=1, weapon=False), SimpleNamespace(id=catalog.own_ability("Iana"), obj=2, weapon=False)]
+    p = SimpleNamespace(operator="Iana", items=items[:1])
+    assert output.gear(p)["ability"] == "Gemini Replicator"
+    p.operator = "Ace"
+    assert output.gear(p)["ability"] == "S.E.L.M.A. Aqua Breacher"

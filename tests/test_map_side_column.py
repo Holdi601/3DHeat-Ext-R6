@@ -7,10 +7,10 @@ from heat3d_ext_r6 import output
 
 def _cols(rows):
     """Columns for `output.table` from (time, round, team, side) rows, every other column empty."""
-    cols = {c: [] for c in ("time", "entity", *output.FLOAT32, *output.INT16, *output.STRINGS)}
+    cols = {c: [] for c in ("time", "entity", *output.FLOAT64, *output.FLOAT32, *output.INT16, *output.STRINGS)}
     for t, rnd, team, side in rows:
         for c in cols:
-            cols[c].append(0.0 if c in output.FLOAT32 else 0 if c == "entity" else "")
+            cols[c].append(0.0 if c in (*output.FLOAT64, *output.FLOAT32) else 0 if c == "entity" else "")
         cols["time"][-1], cols["round"][-1], cols["team"][-1], cols["side"][-1] = t, rnd, team, side
         cols["player"][-1] = f"p{team}"
     return cols

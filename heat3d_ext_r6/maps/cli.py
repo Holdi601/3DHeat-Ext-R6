@@ -6,7 +6,8 @@ the 3DHeat viewer.
     heat3d-r6-maps map --all --game <your game folder> --out <folder> --oodle <path to oo2core_9_win64.dll>
     heat3d-r6-maps map Clubhouse Bank --game <folder> --out <folder> --oodle <dll>
     heat3d-r6-maps map --list --game <folder>
-    heat3d-r6-maps models --cache <unpacked folder> --out <folder>  the operators' looks as a model pack
+    heat3d-r6-maps models --cache <unpacked folder> --out <folder>  the operators' looks and movements as a model pack
+    heat3d-r6-maps gadgets --cache <unpacked folder> --out <folder> the gadgets' models, icons and explosions
     heat3d-r6-maps check <level.glb> <match.3dheat>...      tracks against a level
     heat3d-r6-maps unpack --game <folder> --out <folder>    the archives as plain files (development)
     heat3d-r6-maps probe walk|entry|types|index|refs ...    looking inside the archives (development)
@@ -25,7 +26,7 @@ import sys
 
 from .. import __version__
 
-VERBS = ("map", "models", "check", "unpack", "probe")
+VERBS = ("map", "models", "gadgets", "check", "unpack", "probe")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -51,6 +52,10 @@ def main(argv: list[str] | None = None) -> int:
         from . import models
 
         return models.main(rest)
+    if verb == "gadgets":
+        from . import gadgets
+
+        return gadgets.main(rest)
     if verb == "check":
         from . import alignment
 

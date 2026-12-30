@@ -84,6 +84,9 @@ position and with the item's name (`item`) and class (`itemClass`):
 | `gadget_destroyed` | a placed or thrown gadget is used up, set off or destroyed |
 | `gadget_pickup` | a placed gadget is picked up again |
 | `reinforce`, `barricade` | a wall, hatch or opening is closed; `detail` says which and since when |
+| `ability` | a gadget or ability is used, with where it came to rest (`toX`, `toY`, `toZ`) |
+| `cast_start` | somebody begins to reinforce or barricade |
+| `ability_object`, `ability_object_end` | where a gadget, its projectile, gas, fire or barrier is, and when it is gone |
 | `effect_start` | a gadget goes off where it lay: smoke, gas, fire, stun, emp, frag or breach |
 
 Where the thrown or placed object can be followed, `placedX`, `placedY`,

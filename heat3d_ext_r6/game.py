@@ -141,6 +141,7 @@ OPERATORS = {
     386098331923: "Rauora",
     374667787937: "Denari",
     444310693746: "Solid Snake",  # named by its loadout (F2, PMR90A2, its own secondary and ability), Y11
+    456757346397: "Noor",  # the ability record of the working name FIREWORKS, in the installed game
 }
 
 MODES = {

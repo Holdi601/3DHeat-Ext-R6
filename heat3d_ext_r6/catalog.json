@@ -3060,6 +3060,18 @@
     "Pulse"
    ]
   },
+  "133651069348": {
+   "name": "Armor Pack",
+   "kind": "ability",
+   "sure": true,
+   "rounds": 0,
+   "kills": 0,
+   "fit": 0,
+   "operators": [
+    "Rook"
+   ],
+   "from": "the game's own item record (operator Rook)"
+  },
   "133651069354": {
    "name": "Breaching Hammer",
    "kind": "ability",
@@ -4408,13 +4420,16 @@
    ]
   },
   "456757349435": {
-   "name": null,
+   "name": "Horus Lance Launcher",
    "kind": "ability",
-   "sure": false,
+   "sure": true,
    "rounds": 3,
    "kills": 0,
    "fit": 0,
-   "operators": []
+   "operators": [
+    "Noor"
+   ],
+   "from": "the game's own item record (operator Noor)"
   }
  }
 }

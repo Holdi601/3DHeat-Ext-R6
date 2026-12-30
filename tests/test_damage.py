@@ -204,7 +204,7 @@ def test_a_cut_packet_costs_nothing(tmp_path, cut):
 
 def test_not_read_says_what_is_missing():
     text = " ".join(output.NOT_READ)
-    assert "effect_end" in text and "2024" in text
+    assert "smoke grenade" in text and "2024" in text
 
 
 def test_a_hatch_somebody_dropped_through_has_fallen():
