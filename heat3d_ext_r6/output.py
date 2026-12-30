@@ -22,7 +22,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from . import __version__, callouts, catalog, damage, game, impacts, items, mapside, sites, stance, units
+from . import __version__, callouts, catalog, damage, game, heat3d_check, impacts, items, mapside, sites, stance, units
 from .round import Round
 
 #: Columns from the catalogue on every row of a player (what they play and carry in the round).
@@ -663,8 +663,8 @@ def _round_doc(r: Round, number: int, offset: float) -> dict[str, Any]:
     }
 
 
-def write(rounds: list[Round], folder: str | Path) -> Path:
-    """`<match>.parquet`, `<match>.match.json`, `<match>.entities.parquet` in `folder`."""
+def write(rounds: list[Round], folder: str | Path, skipped: list[str] | None = None) -> Path:
+    """`<match>.parquet`, `<match>.match.json`, `<match>.entities.parquet` in `folder`; `skipped`: round files not read."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     rounds = sorted(rounds, key=lambda r: r.number)
@@ -701,7 +701,6 @@ def write(rounds: list[Round], folder: str | Path) -> Path:
         offset += (r.seconds(end_tick) or 0.0) + 5.0
     data = folder / f"{name}.parquet"
     tab = table(allc)
-    pq.write_table(tab, data, compression="snappy", row_group_size=256_000)  # the viewer reads snappy
     if alle.get("tick"):
         ent_t = pa.table({
             "round": pa.array(np.asarray(alle["round"], dtype=np.int16)),
@@ -748,9 +747,13 @@ def write(rounds: list[Round], folder: str | Path) -> Path:
                 "roundTime from the round's first tick; clock is the round clock left (prep, then action)",
         "objectives": sites.objectives(h.get("worldid"), played, {k: sites.thin(v) for k, v in rooms.items()}),
         "callouts": sorted(rooms),
+        # Round files of this match that could not be read: the match is not whole without them.
+        "skipped_files": skipped or [],
         "not_read": NOT_READ,
         "selfCheck": {"mapSide": side_check(tab)},
     }
+    # The viewer reads snappy.
+    pq.write_table(heat3d_check.stamp(tab, doc, "r6"), data, compression="snappy", row_group_size=256_000)
     if any(x["changes"] for x in level):
         (folder / f"{name}.level.json").write_text(json.dumps({
             "format": "heat3d-level-changes", "version": 1, "match": name, "map": first.map, "world_id": h.get("worldid"),

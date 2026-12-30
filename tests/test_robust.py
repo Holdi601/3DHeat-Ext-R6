@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import io
+import json
 import zipfile
 
 import zstandard
 
-from heat3d_ext_r6 import cli, items, rec, round as rnd
+from heat3d_ext_r6 import cli, heat3d_check, items, rec, round as rnd
 from test_rec import _body, _header
 
 
@@ -39,3 +40,13 @@ def test_a_zip_inside_the_bundle(tmp_path):
     assert cli.main([str(bundle), "-o", str(out), "--loose"]) == 0
     table = next(out.glob("Clubhouse/Clubhouse_*.parquet"))  # <Map>/<Map>_<Mode>_<Type>_..._<id>
     assert table.with_name(table.name.split(".")[0] + ".match.json").is_file()
+
+
+def test_a_round_that_cannot_be_read_makes_the_match_incomplete(tmp_path, capsys):
+    (tmp_path / "Match-2026-01-01_00-00-00-1-R01.rec").write_bytes(_rec_bytes())
+    (tmp_path / "Match-2026-01-01_00-00-00-1-R02.rec").write_bytes(b"not a round")
+    table = cli.convert(sorted(tmp_path.glob("*.rec")), tmp_path / "out", loose=True)
+    doc = json.loads(table.with_name(table.name.split(".")[0] + ".match.json").read_text(encoding="utf-8"))
+    assert doc["skipped_files"] == ["Match-2026-01-01_00-00-00-1-R02.rec"]
+    verdict = heat3d_check.read(table)
+    assert verdict["verdict"] == "incomplete" and verdict == doc["selfCheck"]["check"]

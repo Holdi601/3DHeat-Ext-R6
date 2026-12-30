@@ -25,6 +25,7 @@ import zipfile
 from pathlib import Path
 
 from . import __version__, container, output
+from . import heat3d_check
 from .match_name import settle
 from .rec import read
 from .round import read_round
@@ -74,15 +75,16 @@ def _zip_matches(zf: zipfile.ZipFile, out: Path, loose: bool, depth: int = 0):
 
 
 def convert(files: list[Path], out: Path, loose: bool = False) -> Path | None:
-    rounds = []
+    rounds, skipped = [], []
     for f in sorted(files):
         try:
             rounds.append(read_round(read(f)))
         except Exception as e:  # noqa: BLE001  (one unreadable round never costs the match)
             print(f"  skipped {f.name}: {type(e).__name__}: {e}", file=sys.stderr)
+            skipped.append(f.name)
     if not rounds:
         return None
-    data = output.write(rounds, out)
+    data = output.write(rounds, out, skipped)
     if loose:
         return settle(data, out, "r6")[0]
     first = rounds[0]
@@ -153,11 +155,13 @@ def main(argv: list[str] | None = None) -> int:
             for res in _zip_matches(zf, out, args.loose):
                 done += 1
                 print(res)
+                heat3d_check.report(res)
     for folder, files in groups.items():
         res = convert(files, out, args.loose)
         if res:
             done += 1
             print(res)
+            heat3d_check.report(res)
     print(f"{done} match(es) written to {out}", file=sys.stderr)
     return 0 if done else 1
 

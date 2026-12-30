@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Every conversion checks itself: are all people of the replay there, inside the map, moving at a plausible speed,
+  for the whole length, with their kills and the winner? The answer, `good` or `incomplete` with the reason, is in the
+  table's footer (`heat3d_check`), in the match document (`selfCheck.check`) and on one `HEAT3D_CHECK` line per file
+  (https://github.com/Holdi601/3DHeat/blob/main/docs/converters.md#the-verdict).
+- Round files that cannot be read are listed in the document (`skipped_files`) and make the match incomplete.
 - Plaster chips the game's way: a chipped two-layer material (plaster or paint over brick) also writes its chip
   mask as an `extras.layers` entry `{"slot": -1, "role": "mask", "shapes": 1}`. A viewer that reads it lets the
   brick through where the mask is darkest first as a vertex turns from plaster to brick (chips widening), instead of
