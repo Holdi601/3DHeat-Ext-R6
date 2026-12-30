@@ -47,6 +47,9 @@ SIZE_MARK = bytes.fromhex("777d696f")
 PIXEL_MARK = bytes.fromhex("3d4b0cc3")
 #: Descriptor format -> (Pillow's BCn decoder number, bytes per 4x4 block).
 FORMATS = {2: (1, 8), 3: (1, 8), 4: (2, 16), 5: (3, 16), 6: (5, 16), 14: (4, 8), 16: (7, 16)}
+#: Uncompressed descriptor formats -> bytes per texel: 0 RGBA8 (ramps), 7 R8 (one channel: light glows, smoke
+#: strands, fades; drawn grey, its value its alpha).
+RAW = {0: 4, 7: 1}
 #: Formats whose alpha is a cut-out (hair cards): BC2.
 CUTOUT = {4}
 #: Formats with an alpha channel (BC2, BC3, BC7): on a hair card's shader a cut-out too (`models.HAIR_CARDS`).
@@ -139,12 +142,24 @@ def pixels(body: bytes) -> bytes:
     return body[m + 12:m + 12 + size]
 
 
+def raw_sizes(width: int, height: int, mips: int, texel: int) -> list[int]:
+    """The byte sizes of an uncompressed format's mips (`RAW`)."""
+    return [max(1, width >> k) * max(1, height >> k) * texel for k in range(mips)]
+
+
+def sizes_of(d: Descriptor) -> list[int] | None:
+    """The byte sizes of a descriptor's mips; None for a format not decoded."""
+    if d.format in RAW:
+        return raw_sizes(d.width, d.height, d.mips, RAW[d.format])
+    n = FORMATS.get(d.format)
+    return None if n is None else mip_sizes(d.width, d.height, d.mips, n[1])
+
+
 def first_mip(d: Descriptor, size: int) -> int | None:
     """The first mip a data resource of `size` pixel bytes holds: one mip, or the chain's tail from there."""
-    n = FORMATS.get(d.format)
-    if n is None:
+    sizes = sizes_of(d)
+    if sizes is None:
         return None
-    sizes = mip_sizes(d.width, d.height, d.mips, n[1])
     for k in range(len(sizes)):
         if sizes[k] == size or sum(sizes[k:]) == size:
             return k
@@ -158,19 +173,25 @@ def decode(d: Descriptor, data: bytes, largest: int = 512, alpha: bool = False) 
     """
     from PIL import Image
 
-    if d.format not in FORMATS:
+    sizes = sizes_of(d)
+    if sizes is None:
         raise TextureError(f"{d.id:#x}: pixel format {d.format} is not decoded")
-    n, block = FORMATS[d.format]
+    n = FORMATS[d.format][0] if d.format in FORMATS else None
     k0 = first_mip(d, len(data))
     if k0 is None:
         raise TextureError(f"{d.id:#x}: {len(data)} bytes are no mip of {d.width}x{d.height}")
-    sizes = mip_sizes(d.width, d.height, d.mips, block)
     single = sizes[k0] == len(data) and sum(sizes[k0:]) != len(data)
     last = k0 if single else len(sizes) - 1
     at = 0
     for k in range(k0, last + 1):
         w, h = max(1, d.width >> k), max(1, d.height >> k)
         if (w <= largest and h <= largest) or k == last:
+            if d.format in RAW:
+                px = np.frombuffer(data, np.uint8, sizes[k], at)
+                if RAW[d.format] == 1:  # one channel: grey, its value its alpha
+                    px = np.repeat(px.reshape(h, w, 1), 4, 2)
+                rgba = np.ascontiguousarray(px.reshape(h, w, 4))
+                return rgba if alpha else np.ascontiguousarray(rgba[..., :3])
             mode = "L" if n == 4 else "RGB" if n == 5 else "RGBA"
             img = Image.frombytes(mode, (w, h), data[at:at + sizes[k]], "bcn", n)
             return np.asarray(img.convert("RGBA" if alpha else "RGB"))
@@ -246,6 +267,8 @@ def colour_map(d: Descriptor, banks: Banks, largest: int = 512, alpha: bool = Fa
     held = [r for r in d.data if r in banks]
     if not held:
         raise TextureError(f"{d.id:#x}: its data is in no bank")
+    if sizes_of(d) is None:
+        raise TextureError(f"{d.id:#x}: pixel format {d.format} is not decoded")
     # Smallest first: the chain's tail, then the larger mips one by one; stop at the first that reaches `largest`.
     best = None
     for r in sorted(held, key=banks.size):

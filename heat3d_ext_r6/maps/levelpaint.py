@@ -40,7 +40,7 @@ SURFACE_QUALITY = 90
 #: Pixel formats whose alpha may cut a surface out: BC1 with its one-bit alpha (format 3: ivy, fences, grilles), BC2,
 #: and BC3 and BC7, whose alpha is as often a blend mask or a height (bricks' mortar, a second layer's reach) as an
 #: outline.
-CUT_FORMATS = frozenset({3, 4, 5, 16})
+CUT_FORMATS = frozenset({0, 3, 4, 5, 7, 16})
 #: A BC3 alpha is an outline (leaves strewn on a roof, a tree's leaf cards) where it is almost all fully clear or fully
 #: drawn: at most this share of the texels in between. A blend mask or height runs through the greys.
 OUTLINE_GREYS = 0.12
@@ -127,7 +127,8 @@ def cut_out(fmt: int, alpha: np.ndarray, decal: bool = False) -> bool:
     clear = float((alpha < 128).mean())
     if clear < 0.01:
         return False
-    if fmt in (3, 4) or decal:
+    # BC1 with its 1-bit alpha, BC2, a decal, and a one-channel glow or strand map (R8: drawn where it is bright).
+    if fmt in (3, 4, 7) or decal:
         return True
     greys = float(((alpha > 38) & (alpha < 217)).mean())
     return greys <= OUTLINE_GREYS and clear <= 0.98

@@ -128,6 +128,27 @@ def test_descriptor_mips_and_decode():
     assert textures.stub_target(_stub(STUB_RED, 7, DESC_RED)) == DESC_RED
 
 
+def test_uncompressed_formats_rgba8_and_r8():
+    from heat3d_ext_r6.maps import levelpaint
+
+    # Format 0: RGBA8 (a 2x8 ramp, 3 mips: 2x8, 1x4, 1x2), the chain's tail from mip 1 found by its size.
+    d = textures.Descriptor(4, 0, 0, 2, 8, 3, [])
+    assert textures.sizes_of(d) == [64, 16, 8]
+    assert textures.first_mip(d, 64) == 0 and textures.first_mip(d, 24) == 1
+    ramp = bytes(v for y in range(8) for _ in range(2) for v in (y * 30, y * 30, y * 30, 255))
+    px = textures.decode(d, ramp, largest=8, alpha=True)
+    assert px.shape == (8, 2, 4) and px[3, 1].tolist() == [90, 90, 90, 255]
+    # Format 7: R8, one byte a texel: drawn grey, its value its alpha; a glow cut out where it is bright.
+    d7 = textures.Descriptor(5, 0, 7, 4, 4, 1, [])
+    glow = bytes([0] * 12 + [200] * 4)
+    px = textures.decode(d7, glow, largest=4, alpha=True)
+    assert px.shape == (4, 4, 4) and px[3].tolist() == [[200] * 4] * 4 and px[0, 0].tolist() == [0, 0, 0, 0]
+    assert textures.decode(d7, glow, largest=4).shape == (4, 4, 3)
+    assert levelpaint.cut_out(7, px[..., 3])
+    with pytest.raises(textures.TextureError, match="is not decoded"):
+        textures.decode(textures.Descriptor(6, 0, 1, 4, 4, 1, []), bytes(16), 4)
+
+
 def test_banks_read_and_keep_their_index(tmp_path):
     game = tmp_path / "game"
     game.mkdir()

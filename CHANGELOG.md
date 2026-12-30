@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Uncompressed colour maps are read: texture format 0 (RGBA8: a grey ramp shared by 13 materials) and format 7 (one
+  channel: light glows, smoke strands, fades; drawn grey and cut out where bright). Before, 17 materials stayed
+  untextured with "no data resource is a mip of it"; a format still unknown now says so.
+
 - An extract that writes an empty or broken .glb (or any other empty file) is no longer recorded as
   installed: the map fails with "<file>: empty or broken glTF, not installed", and the status shows such a
   file already in the levels folder as `changed`, so the program offers to extract it again.
