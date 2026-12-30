@@ -13,6 +13,8 @@
 - Standing and crouching are no longer swapped in some rounds: where a recording holds them was at times taken from
   a wrong place, by chance different from one run to the next. The place most of the recording agrees on is taken
   now, and the same replay gives the same result every time.
+- Operator models: the crawling movement says how fast it crawls (0.22 m a second), so it is played as fast as the
+  operator moves.
 - `recorder` in the match document: the player whose own recording this is, by the name in the rows.
 - Round files that cannot be read are listed in the document (`skipped_files`) and make the match incomplete.
 - Plaster chips the game's way: a chipped two-layer material (plaster or paint over brick) also writes its chip

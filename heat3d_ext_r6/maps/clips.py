@@ -253,7 +253,7 @@ BASE = {
     "idle": (0x69CEB19, "Idle", True, 0), "walk": (0xBFCB16A1, "Two_Speed_Navigation", True, 1.47),
     "run": (0xD8A733405, "Two_Speed_Navigation", True, 2.3), "sprint": (0x28C2284B35, "Forward_Axial_Sprint", True, 3.51),
     "crouch": (0x29C0FCB672, "Idle", True, 0), "crouchRun": (0x29C0FCB679, "Two_Speed_Navigation", True, 1.51),
-    "prone": (0x89682CFA, "ForwardSweep", True, 0), "proneRun": (0x46FC771F, "Forward", True, 0),
+    "prone": (0x89682CFA, "ForwardSweep", True, 0), "proneRun": (0x46FC771F, "Forward", True, 0.22),
     "death": (0x1DAF8202, "UpperBody_Randomized", False, 0), "cast:reinforce": (0x654EC1A1, "Reinforcements", False, 0),
 }
 #: The states an item is used in, the first an item has a clip of its own for is its use.
