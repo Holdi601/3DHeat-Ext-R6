@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Surfaces in the colours the level paints them: an entity's tint record (four colours per material; 0.73 grey
+  changes nothing) multiplies the colour map (the first colour; a two-layer material's first layer) and a two-layer
+  material's second layer (the third colour). Greyscale plaster, paint and floor markings were grey or white before;
+  now e.g. Border's customs walls are blue paint over brick, frames red, floor paint yellow. A tinted material is a
+  variant with the material's name, so its surface maps go with it.
+
 - Uncompressed colour maps are read: texture format 0 (RGBA8: a grey ramp shared by 13 materials) and format 7 (one
   channel: light glows, smoke strands, fades; drawn grey and cut out where bright). Before, 17 materials stayed
   untextured with "no data resource is a mip of it"; a format still unknown now says so.

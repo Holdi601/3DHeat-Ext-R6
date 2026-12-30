@@ -446,6 +446,9 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
         mats = tuple(p.swap.get(x, x) for x in level.materials_of(lib, p.mesh, p.via)) if of is not None else ()
         if p.mesh in sheet_of:
             of, mats = np.zeros(len(m[1]), np.int32), (p.swap.get(sheet_of[p.mesh], sheet_of[p.mesh]),)
+        # As the entity paints them (`level.tints`): a tinted material is a variant of its own (`LevelPaint.tinted`).
+        if paint is not None and p.tint:
+            mats = tuple(paint.tinted(x, p.tint.get(x)) for x in mats)
         lo, hi = bounds[p.mesh]
         corners = np.array([[x, y, z, 1.0] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]) @ p.matrix
         wlo, whi = corners[:, :3].min(0), corners[:, :3].max(0)
@@ -598,7 +601,9 @@ def build(lib: level.Library, folder: str | Path, name: str, out: str | Path, ar
         sw = glb.Writer()
         macro = 0
         # The materials drawn with their colour maps (the paint also keeps its plain colours there, by other keys).
-        for material in sorted(m for m, made in paint._made.items() if isinstance(m, int) and made is not None):
+        # A tinted variant shares its material's surface maps (by name): each material once.
+        base = getattr(paint, "base", lambda m: m)
+        for material in sorted({base(m) for m, made in paint._made.items() if isinstance(m, int) and made is not None}):
             colour = paint.colour_of(material)
             large = colour in density and float(np.median(density[colour])) < levelpaint.MACRO_DENSITY
             got = paint.surfaces(sw, material, large)

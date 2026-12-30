@@ -148,6 +148,9 @@ class LevelPaint:
         self._made: dict = {}
         self.failed: dict[str, str] = {}
         self.textured = 0
+        # Tinted variants (`tinted`): their own id -> (the material, first layer's factor, second layer's factor).
+        self._tints: dict[int, tuple[int, tuple, tuple]] = {}
+        self._tint_ids: dict[tuple, int] = {}
 
     def fresh(self) -> "LevelPaint":
         """The same reader for the next level file: images already encoded are kept, the file's materials not."""
@@ -155,6 +158,32 @@ class LevelPaint:
         other.__dict__.update(self.__dict__)
         other._made, other.textured = {}, 0
         return other
+
+    def base(self, material: int) -> int:
+        """The game material a tinted variant (`tinted`) paints; a material itself otherwise."""
+        got = self._tints.get(material)
+        return got[0] if got else material
+
+    def tinted(self, material: int, colours: tuple | None) -> int:
+        """
+        The id to draw `material` with as an entity paints it (`level.tints`: four colours, `level.TINT_NEUTRAL`
+        changing nothing): the material itself where the colours change nothing, else a variant of its own whose
+        colour maps are multiplied by them (`tint`): the first colour on the colour map (a two-layer material's first
+        layer), the third on a two-layer material's second layer. Variants share the material's name, so its surface
+        maps go with them.
+        """
+        if colours is None or material < level.BUILT_IN:
+            return material
+        f0 = tuple(round(c / level.TINT_NEUTRAL, 3) for c in colours[0])
+        f2 = tuple(round(c / level.TINT_NEUTRAL, 3) for c in colours[2]) if self._second(material) is not None else (1.0, 1.0, 1.0)
+        if all(abs(v - 1) < 0.01 for v in f0 + f2):
+            return material
+        key = (material, f0, f2)
+        if key not in self._tint_ids:
+            tid = TINT_IDS + len(self._tint_ids)
+            self._tint_ids[key] = tid
+            self._tints[tid] = (material, f0, f2)
+        return self._tint_ids[key]
 
     def _encode(self, material: int):
         if material not in self._encoded:
@@ -176,6 +205,7 @@ class LevelPaint:
 
     def _pixels(self, material: int) -> tuple[np.ndarray, bool] | None:
         """(RGB or RGBA pixels, cut out) of a material's colour map; None where it has none or it cannot be read."""
+        tid, material = material, self.base(material)
         maps = self._painter.maps(material)
         if textures.COLOUR not in maps:
             return None
@@ -188,11 +218,14 @@ class LevelPaint:
             return None
         if px.shape[-1] == 4 and not cut_out(d.format, px[..., 3], self._painter.shader(material) in DECAL_SHADERS):
             px = px[..., :3]
+        if tid in self._tints:
+            px = tint(px, self._tints[tid][1])
         return px, px.shape[-1] == 4
 
     def _second(self, material: int) -> int | None:
         """A two-layer material's second colour map (a descriptor): the next colour map after the first that is not
         a plain-white stand-in (an empty layer's); None for any other material."""
+        material = self.base(material)
         if self._painter.shader(material) not in TWO_LAYER_SHADERS:
             return None
         body = self.lib.read(material)
@@ -212,6 +245,7 @@ class LevelPaint:
     def _chips(self, material: int) -> np.ndarray | None:
         """A chipped two-layer material's chip mask (`CHIP_MASK`, 0-255); None for another shader, without one, or
         where it is white or black all over."""
+        material = self.base(material)
         if self._painter.shader(material) not in CHIP_SHADERS:
             return None
         d = self._painter.maps(material).get(CHIP_MASK)
@@ -226,15 +260,18 @@ class LevelPaint:
         return m
 
     def second_layer(self, material: int, second: int) -> np.ndarray | None:
-        """The RGB pixels of a two-layer material's second layer, its chips showing the first (`chipped`)."""
+        """The RGB pixels of a two-layer material's second layer, its chips showing the first (`chipped`), each layer
+        in its tint where `material` is a tinted variant (`tinted`)."""
         px = self._descriptor_pixels(second)
         if px is None:
             return None
+        _, f0, f2 = self._tints.get(material, (material, None, None))
+        px = tint(px[..., :3], f2) if f2 else px[..., :3]
         mask = self._chips(material)
         first = self._descriptor_pixels(self.colour_of(material)) if mask is not None else None
         if mask is None or first is None:
-            return px[..., :3]
-        return chipped(px, first, mask)
+            return px
+        return chipped(px, tint(first[..., :3], f0) if f0 else first, mask)
 
     def _descriptor_pixels(self, descriptor: int) -> np.ndarray | None:
         key = ("d", descriptor)
@@ -248,7 +285,7 @@ class LevelPaint:
 
     def _heights(self, material: int) -> list[np.ndarray]:
         """A material's height maps (0-1, `HEIGHT_SIZE` square) in its layers' order; empty where one cannot be read."""
-        body = self.lib.read(material)
+        body = self.lib.read(self.base(material))
         _, _, at = level.head(body)
         out = []
         for _, stub in level.refs(body, self.lib.ids_of(textures.STUB), at + 12):
@@ -275,7 +312,7 @@ class LevelPaint:
         key = ("curve", material)
         if key not in self._encoded:  # type: ignore[comparison-overlap]
             curve = None
-            if material >= level.BUILT_IN and self._painter.shader(material) in HEIGHT_BLEND_SHADERS and self.blends(material):
+            if material >= level.BUILT_IN and self._painter.shader(self.base(material)) in HEIGHT_BLEND_SHADERS and self.blends(material):
                 hs = self._heights(material)
                 if len(hs) == 2:
                     curve = height_blend_curve(hs[0], hs[1])
@@ -299,7 +336,7 @@ class LevelPaint:
 
     def colour_of(self, material: int) -> int | None:
         """A material's colour map (a descriptor); None where it has none."""
-        return self._painter.maps(material).get(textures.COLOUR) if material >= level.BUILT_IN else None
+        return self._painter.maps(self.base(material)).get(textures.COLOUR) if material >= level.BUILT_IN else None
 
     def blends(self, material: int) -> bool:
         """Whether a material draws a second layer by its vertices' weights."""
@@ -318,7 +355,7 @@ class LevelPaint:
             if got is not None:
                 data, mime, cutout, _ = got
                 first = w.image(data, mime)
-                self._made[material] = w.textured(f"{material:x}", first, cutout)
+                self._made[material] = w.textured(f"{self.base(material):x}", first, cutout)
                 self.textured += 1
                 second = self._second(material) if not cutout else None
                 if second is not None:
@@ -335,6 +372,7 @@ class LevelPaint:
         """(normal map, metal/roughness map, finer colour map) as glTF draws them, each None where there is none."""
         from PIL import Image
 
+        material = self.base(material)
         maps = self._painter.maps(material)
         out = []
         for use in (textures.NORMAL, textures.MASKS):
@@ -371,6 +409,7 @@ class LevelPaint:
         (`normalTexture`), its metal and roughness (`metallicRoughnessTexture`) and, with `macro`, its colour map at
         up to `MACRO_SIZE` (`baseColorTexture`, in place of the level's); None where it has none of them.
         """
+        material = self.base(material)
         if material < level.BUILT_IN or self._encode(material) is None:
             return None
         key = ("s", material, macro)
@@ -408,6 +447,19 @@ class LevelPaint:
         """A material's colour map's mean colour (linear RGB), for a shape drawn without its texture."""
         got = self._encode(material)
         return got[3] if got else None
+
+
+#: The first id of the tinted variants (`LevelPaint.tinted`): above every game id.
+TINT_IDS = 1 << 62
+
+
+def tint(px: np.ndarray, factor: tuple | None) -> np.ndarray:
+    """A colour map's RGB multiplied by a tint's factor (1 changes nothing); its alpha, if any, as it was."""
+    if factor is None or all(abs(v - 1) < 0.01 for v in factor):
+        return px
+    out = px.copy()
+    out[..., :3] = np.clip(np.rint(px[..., :3].astype(np.float32) * np.asarray(factor, np.float32)), 0, 255).astype(np.uint8)
+    return out
 
 
 def normal_map(px: np.ndarray) -> np.ndarray:

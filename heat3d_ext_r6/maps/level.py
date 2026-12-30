@@ -661,6 +661,8 @@ class Placed:
     matrix: np.ndarray = field(repr=False)
     #: The materials the entity draws in place of its models' own (`OVERRIDE`): own -> drawn.
     swap: dict[int, int] = field(default_factory=dict, repr=False)
+    #: The colours the entity paints its materials with (`TINT`): material -> four RGB colours.
+    tint: dict[int, tuple] = field(default_factory=dict, repr=False)
 
 
 #: In an entity: a material it draws in place of its model's own, `ac 6c f8 73, own:u64, drawn:u64` (the operators'
@@ -679,6 +681,29 @@ def swaps(body: bytes, materials: np.ndarray) -> dict[int, int]:
                                   for v in (own, drawn)):
             out.setdefault(own, drawn)
         p = body.find(OVERRIDE, p + 4)
+    return out
+
+
+#: In an entity: the colours it paints a material with, `7c cf bd aa, material:u64`, then four float4 RGBA colours
+#: (alpha 1). 0.73 grey is the material's own (no change); the first colours the material's colour map (a two-layer
+#: material's first layer), the third a two-layer material's second layer: the blue paint on a greyscale plaster.
+TINT = bytes.fromhex("7ccfbdaa")
+#: The colour of a tint that changes nothing.
+TINT_NEUTRAL = 0.73
+
+
+def tints(body: bytes, materials: np.ndarray) -> dict[int, tuple]:
+    """An entity's material colours (`TINT`): material -> four (r, g, b); only where all four read as colours."""
+    out: dict[int, tuple] = {}
+    p = body.find(TINT)
+    while p != -1 and p + 12 + 64 <= len(body):
+        m = struct.unpack_from("<Q", body, p + 4)[0]
+        k = int(np.searchsorted(materials, np.uint64(m))) if len(materials) else 0
+        if k < len(materials) and materials[k] == m:
+            cols = [struct.unpack_from("<4f", body, p + 12 + 16 * i) for i in range(4)]
+            if all(np.isfinite(c).all() and all(0 <= v <= 8 for v in c[:3]) and abs(c[3] - 1) < 1e-3 for c in cols):
+                out.setdefault(m, tuple(tuple(float(v) for v in c[:3]) for c in cols))
+        p = body.find(TINT, p + 4)
     return out
 
 
@@ -701,6 +726,7 @@ def placements(lib: Library, map_folder: str | Path) -> list[Placed]:
                 continue
             eid = int(r["id"], 16)
             swap = swaps(body, materials)
+            tint = tints(body, materials)
             for _, h in dict.fromkeys(refs(body, holders, 80)):
                 if h not in mesh_of:
                     hb = lib.read(h)
@@ -708,7 +734,7 @@ def placements(lib: Library, map_folder: str | Path) -> list[Placed]:
                     if not mesh_of[h] and lib.kind(h) == GROUP and _VERTEX in hb:
                         mesh_of[h] = [h]  # the group is its own shape
                 for mid in mesh_of[h]:
-                    out.append(Placed(eid, mid, h, lib.kind(h) == GROUP, m, swap))
+                    out.append(Placed(eid, mid, h, lib.kind(h) == GROUP, m, swap, tint))
     # One entity naming the same holder twice places it once.
     seen, unique = set(), []
     for p in out:

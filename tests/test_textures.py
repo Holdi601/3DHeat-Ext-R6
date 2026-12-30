@@ -714,3 +714,62 @@ def test_a_plaster_layers_chips_show_the_layer_under_it(tmp_path, shader, chip, 
         assert (got[:q - 1] == first[:q - 1]).all() and (got[q + 1:] == plaster[q + 1:]).all()
     else:
         assert (got == plaster).all()
+
+
+def test_an_entitys_tint_record_is_read():
+    mat = 0x5E000002A0
+    cols = [(0.73, 0.73, 0.73), (0.73, 0.73, 0.73), (0.404, 0.486, 0.627), (0.73, 0.73, 0.73)]
+    body = b"\x00" * 7 + level.TINT + struct.pack("<Q", mat) + b"".join(struct.pack("<4f", *c, 1.0) for c in cols) + b"\x00" * 4
+    got = level.tints(body, np.array([mat], np.uint64))
+    assert list(got) == [mat] and np.allclose(got[mat][2], cols[2], atol=1e-6)
+    # Not a material, or not four colours: nothing.
+    assert level.tints(body, np.array([mat + 1], np.uint64)) == {}
+    broken = body.replace(struct.pack("<f", 1.0), struct.pack("<f", 0.5), 1)
+    assert level.tints(broken, np.array([mat], np.uint64)) == {}
+
+
+def test_a_tinted_plaster_is_painted_in_its_entitys_colour(tmp_path):
+    from heat3d_ext_r6.maps import levelpaint, mapexport
+
+    # Two-layer wall (8b5ccb684): grey first layer, light grey plaster second, no chips (mask white all over); an entity
+    # paints the plaster blue (third colour) and leaves the first layer (first colour 0.73: as it is).
+    shader = 0x8B5CCB684
+    mat, s1, s2, s3, d1, d2, d3, x1, x2, x3 = (0x5E000003E0 + i for i in range(10))
+    resources = [
+        (shader, level.SHADER, _resource(level.SHADER, shader, b"")),
+        (mat, level.MATERIAL, _material(mat, [shader, s1, s2, s3])),
+        (s1, textures.STUB, _stub(s1, textures.COLOUR, d1)),
+        (s2, textures.STUB, _stub(s2, textures.COLOUR, d2)),
+        (s3, textures.STUB, _stub(s3, levelpaint.CHIP_MASK, d3)),
+        (d1, textures.DESCRIPTOR, _descriptor(d1, 0, 2, 16, 16, [x1])),
+        (d2, textures.DESCRIPTOR, _descriptor(d2, 0, 2, 16, 16, [x2])),
+        (d3, textures.DESCRIPTOR, _descriptor(d3, levelpaint.CHIP_MASK, 14, 16, 16, [x3])),
+    ]
+    folder = tmp_path / "unpacked" / "datapc64"
+    folder.mkdir(parents=True)
+    entries = []
+    for i, (rid, kind, b) in enumerate(resources):
+        f = f"{i:04d}_{rid:016x}.bin"
+        (folder / f).write_bytes(b)
+        entries.append({"entry": f"{i:x}", "resources": [{"id": f"{rid:x}", "kind": f"{kind:08x}", "file": f}]})
+    (folder / "index.json").write_text(json.dumps({"archive": "datapc64.forge", "complete": True, "entries": entries}))
+    game = tmp_path / "game"
+    game.mkdir()
+    _bank(game / "x_bnk_textures0.forge", [(x1, _data(x1, _bc1(GREY, 16, 16))), (x2, _data(x2, _bc1(0xC618, 16, 16))),
+                                           (x3, _data(x3, _bc4(255, 16, 16)))])
+    banks = textures.Banks(game, _no_oodle, None)
+    paint = levelpaint.LevelPaint(level.Library(tmp_path / "unpacked", kinds=mapexport.LEVEL_KINDS), banks, size=8)
+    n = level.TINT_NEUTRAL
+    assert paint.tinted(mat, ((n, n, n),) * 4) == mat  # neutral: the material itself
+    blue = ((n, n, n), (n, n, n), (0.404, 0.486, 0.627), (n, n, n))
+    tid = paint.tinted(mat, blue)
+    assert tid != mat and paint.tinted(mat, blue) == tid and paint.base(tid) == mat
+    plain, painted = paint.second_layer(mat, d2), paint.second_layer(tid, d2)
+    grey = plain.reshape(-1, 3).mean(0)
+    want = np.clip(np.rint(grey * np.array([0.404, 0.486, 0.627]) / n), 0, 255)
+    assert np.abs(painted.reshape(-1, 3).mean(0) - want).max() <= 1 and painted[..., 2].mean() > painted[..., 0].mean() + 30
+    # The first layer is left as it is; the variant keeps the material's name (its surface maps go with it).
+    assert (paint._pixels(tid)[0] == paint._pixels(mat)[0]).all()
+    w = glb.Writer()
+    assert w.materials[paint.material(w, tid)]["name"] == f"{mat:x}"
+    banks.close()
