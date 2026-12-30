@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Plaster chips the game's way: a chipped two-layer material (plaster or paint over brick) also writes its chip
+  mask as an `extras.layers` entry `{"slot": -1, "role": "mask", "shapes": 1}`. A viewer that reads it lets the
+  brick through where the mask is darkest first as a vertex turns from plaster to brick (chips widening), instead of
+  fading brick over the whole wall. Readers that do not know the entry skip it (slot -1) and draw as before.
+
 - Surfaces in the colours the level paints them: an entity's tint record (four colours per material; 0.73 grey
   changes nothing) multiplies the colour map (the first colour; a two-layer material's first layer) and a two-layer
   material's second layer (the third colour). Greyscale plaster, paint and floor markings were grey or white before;

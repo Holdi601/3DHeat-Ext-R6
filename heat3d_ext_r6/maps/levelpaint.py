@@ -69,6 +69,11 @@ HEIGHT_BLEND_SHADERS = frozenset({0xB497A396})
 CHIP_MASK = 6
 #: The two-layer shaders whose second layer is chipped by its `CHIP_MASK`.
 CHIP_SHADERS = frozenset({0x8B5CCB684})
+#: A chipped material's mask in the file: an `extras.layers` entry {"slot": -1, "role": "mask", "shapes": 1} with the
+#: mask as a grey image. The game shapes the edge between its layers by it: where a vertex is part brick, part plaster,
+#: the brick shows in the mask's darkest places first (chips widening), not as a ghost of brick over all the plaster.
+#: The second layer keeps its chips baked in (`chipped`), so a reader that skips the entry (slot -1) draws as before.
+MASK_LAYER = "mask"
 #: The most of a use-6 map that may be dark (under 128) for it to be a chip mask. The same use holds other masks too:
 #: scratches or mortar lines white on black, tile checkers. Laid in as chips those wipe the second layer out (a
 #: planked floor's wood gone under its scratch mask: 2 % white), so only a mostly white mask chips.
@@ -363,9 +368,17 @@ class LevelPaint:
 
                     buf = BytesIO()
                     Image.fromarray(self.second_layer(material, second)).save(buf, "JPEG", quality=QUALITY)
-                    w.materials[self._made[material]]["extras"] = {"layers": [
-                        {"slot": 0, "uv": SAME_UV, "texture": first},
-                        {"slot": 1, "uv": SAME_UV, "texture": w.image(buf.getvalue(), "image/jpeg")}]}
+                    layers = [{"slot": 0, "uv": SAME_UV, "texture": first},
+                              {"slot": 1, "uv": SAME_UV, "texture": w.image(buf.getvalue(), "image/jpeg")}]
+                    mask = self._chips(material)
+                    if mask is not None:
+                        # The chip mask itself (`MASK_LAYER`): the viewer lets the first layer through where the
+                        # mask is darker than the vertex's weight asks, as the game does, rather than a crossfade.
+                        buf = BytesIO()
+                        Image.fromarray(np.ascontiguousarray(mask, np.uint8), "L").save(buf, "JPEG", quality=QUALITY)
+                        layers.append({"slot": -1, "role": "mask", "shapes": 1, "uv": SAME_UV,
+                                       "texture": w.image(buf.getvalue(), "image/jpeg")})
+                    w.materials[self._made[material]]["extras"] = {"layers": layers}
         return self._made[material]
 
     def _surface_pixels(self, material: int, macro: bool):

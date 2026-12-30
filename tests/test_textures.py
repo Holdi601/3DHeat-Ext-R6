@@ -707,8 +707,25 @@ def test_a_plaster_layers_chips_show_the_layer_under_it(tmp_path, shader, chip, 
     paint = levelpaint.LevelPaint(level.Library(tmp_path / "unpacked", kinds=mapexport.LEVEL_KINDS), banks, size=8)
     got = paint.second_layer(mat, d2)
     first, plaster = paint._descriptor_pixels(d1)[..., :3], paint._descriptor_pixels(d2)[..., :3]
+    w = glb.Writer()
+    layers = w.materials[paint.material(w, mat)]["extras"]["layers"]
     banks.close()
     assert got.shape == plaster.shape
+    # The chip mask goes into the file as its own entry (slot -1, so an older reader skips it) only where it chips.
+    masks = [l for l in layers if l.get("role") == levelpaint.MASK_LAYER]
+    assert [l["slot"] for l in layers if l["slot"] >= 0] == [0, 1]
+    if second == "top":
+        assert len(masks) == 1 and masks[0]["slot"] == -1 and masks[0]["shapes"] == 1
+        from io import BytesIO
+
+        from PIL import Image
+
+        view = w.views[w.images[w.textures[masks[0]["texture"]]["source"]]["bufferView"]]
+        im = Image.open(BytesIO(bytes(w.blob[view["byteOffset"]:view["byteOffset"] + view["byteLength"]])))
+        px = np.asarray(im.convert("L"))  # dark in the top quarter (the chips), white below
+        assert px[: px.shape[0] // 8].mean() < 60 and px[px.shape[0] // 2:].mean() > 200
+    else:
+        assert masks == []
     if second == "top":
         q = got.shape[0] // 4  # chipped in its top quarter
         assert (got[:q - 1] == first[:q - 1]).all() and (got[q + 1:] == plaster[q + 1:]).all()
