@@ -125,6 +125,7 @@ update itself (`python -m heat3d_ext_r6.update` does the same).
 ```
 pip install -e .
 heat3d-r6-replay <file.rec | match folder | folder of matches | bundle.zip>... -o <out folder>
+heat3d-r6-replay --again <converted matches or folders> -o <out folder>   # once more, without the replays
 heat3d-r6-replay info <file.rec>        # what one round holds, as JSON
 ```
 
@@ -160,6 +161,18 @@ under the match by itself.
 | bomb sites | the rooms' callouts and where players stood in them (`sites.py`), the table `sites.json` | the match document's `objectives`: each played site's two rooms as floor outlines, the map's other sites from the table, with the rounds and times each was played |
 | shots, reloads, ability and gadget uses | the item tree of the snapshot and the event section (`items.py`): each carried item's slot holds its ammunition (rounds in the magazine, in all, reloading), its charges left, and one object per charge of a deployable (carried, out, gone) | `shot` (rounds fired in that tick), `reload`, `ability_use`, `gadget_deploy`, `gadget_destroyed`, `gadget_pickup`, at the user's position; a thrown or placed gadget's object, where one appears as it is used, gives where it came to rest |
 | marks on the level (bullet holes and the like) | a tick-indexed section of records (`impacts.py`) | exact position, the level object it sits on, the mark's kind; the shooter where one player faced the mark as it appeared (`byPlayer`, with a confidence) |
+
+**What is not read is kept.** Every piece of a recording (each packet of the
+object stream, each block of the other sections) is counted by kind in the
+match document (`selfCheck.completeness`: read, partly read, not read, lost)
+and kept whole in the `packets` sidecar, which is checked by putting the
+recording together again from it. About two thirds of the pieces are not read
+yet. The sidecar is nearly as big as the replay (some 45 to 70 MB a match), and it
+makes the replay spare: `heat3d-r6-replay --again <converted matches> -o <out>`
+converts a match once more with a newer version, without the replay. The online
+profile ids are zeros in it. `--no-packets` leaves the sidecar out; the
+verdict then says that nobody counted what was lost, and the replay should be
+kept.
 
 Every other moving object no player owns (debris and dropped pieces, the
 observer's camera, doors' moving parts) goes to the `entities` sidecar with

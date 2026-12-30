@@ -22,7 +22,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from . import __version__, callouts, catalog, damage, game, heat3d_check, impacts, items, mapside, sites, stance, units
+from . import __version__, callouts, catalog, damage, game, heat3d_check, impacts, items, keep, mapside, sites, stance, units
 from .round import Round
 
 #: Columns from the catalogue on every row of a player (what they play and carry in the round).
@@ -672,8 +672,11 @@ def _round_doc(r: Round, number: int, offset: float) -> dict[str, Any]:
     }
 
 
-def write(rounds: list[Round], folder: str | Path, skipped: list[str] | None = None) -> Path:
-    """`<match>.parquet`, `<match>.match.json`, `<match>.entities.parquet` in `folder`; `skipped`: round files not read."""
+def write(rounds: list[Round], folder: str | Path, skipped: list[str] | None = None, packets: bool = True) -> Path:
+    """
+    `<match>.parquet`, `<match>.match.json`, `<match>.entities.parquet`, `<match>.packets.parquet` in `folder`;
+    `skipped`: round files not read; `packets` off: the recording's own data is not kept (`keep.py`).
+    """
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     rounds = sorted(rounds, key=lambda r: r.number)
@@ -730,6 +733,7 @@ def write(rounds: list[Round], folder: str | Path, skipped: list[str] | None = N
         mtype = game.MATCH_TYPES.get(int(h.get("matchtype", "0")))
     except ValueError:
         mtype = None
+    kept = packets and keep.write(rounds, folder / f"{name}.packets.parquet", name)
     doc = {
         "format": "heat3d-r6-replay-match",
         "version": 1,
@@ -760,7 +764,7 @@ def write(rounds: list[Round], folder: str | Path, skipped: list[str] | None = N
         # Round files of this match that could not be read: the match is not whole without them.
         "skipped_files": skipped or [],
         "not_read": NOT_READ,
-        "selfCheck": {"mapSide": side_check(tab)},
+        "selfCheck": {"mapSide": side_check(tab), "completeness": keep.completeness(rounds, skipped, kept)},
     }
     # The viewer reads snappy.
     pq.write_table(heat3d_check.stamp(tab, doc, "r6"), data, compression="snappy", row_group_size=256_000)

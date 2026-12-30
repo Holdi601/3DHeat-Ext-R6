@@ -58,6 +58,7 @@ def _sets(rec: Rec) -> dict[bytes, Timeline]:
         tick = rec.tick_at(m.start())
         if tick is None:
             continue
+        rec.marks.add(m.start())
         tl = out.setdefault(m.group(1), Timeline())
         if tl.ticks and tick < tl.ticks[-1]:
             continue

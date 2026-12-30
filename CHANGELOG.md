@@ -6,6 +6,13 @@
   for the whole length, with their kills and the winner? The answer, `good` or `incomplete` with the reason, is in the
   table's footer (`heat3d_check`), in the match document (`selfCheck.check`) and on one `HEAT3D_CHECK` line per file
   (https://github.com/Holdi601/3DHeat/blob/main/docs/converters.md#the-verdict).
+- Everything a recording holds is counted by kind (`selfCheck.completeness`), and kept whole in the `packets` sidecar
+  of the match, checked by putting the recording together again. `--again` converts a match once more from that,
+  without the replay; `--no-packets` leaves it out. Online profile ids are blanked in it. The files grow to about the
+  size of the replay.
+- Standing and crouching are no longer swapped in some rounds: where a recording holds them was at times taken from
+  a wrong place, by chance different from one run to the next. The place most of the recording agrees on is taken
+  now, and the same replay gives the same result every time.
 - `recorder` in the match document: the player whose own recording this is, by the name in the rows.
 - Round files that cannot be read are listed in the document (`skipped_files`) and make the match incomplete.
 - Plaster chips the game's way: a chipped two-layer material (plaster or paint over brick) also writes its chip

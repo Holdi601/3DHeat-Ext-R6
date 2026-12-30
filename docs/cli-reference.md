@@ -14,12 +14,15 @@ The standalone program `heat3d-r6` runs both commands (`heat3d-r6 heat3d-r6-repl
 ## `heat3d-r6-replay`
 
 ```text
-usage: heat3d-r6-replay [-h] [--game GAME] -o OUT [--loose] [--version] [paths ...]
+usage: heat3d-r6-replay [-h] [--game GAME] -o OUT [--loose] [--again] [--no-packets]
+                        [--version]
+                        [paths ...]
 
 heat3d-r6-replay: Rainbow Six Siege Match Replays into 3DHeat matches.
 
     heat3d-r6-replay <file.rec | match folder | folder of matches | bundle.zip>... -o <out> [--loose]
     heat3d-r6-replay --game <your game folder> -o <out>
+    heat3d-r6-replay --again <converted matches or folders> -o <out>
     heat3d-r6-replay info <file.rec>
 
 With `--game` (or `HEAT3D_R6_GAME`), the `MatchReplay` folder inside the game
@@ -28,6 +31,11 @@ folder you name is read: the game keeps your last matches there.
 A match is the folder of its rounds (`Match-<date>-<id>/...-R01.rec`); each
 becomes one `<match>.3dheat`. Zip bundles (the esports downloads) are read in
 place, without unpacking them to disk.
+
+A converted match keeps the recording's own data whole (`<match>.packets.parquet`,
+about as big as the replay), so `--again` converts it once more with a newer
+version after the replay is gone. `--no-packets` leaves that out; the match is
+then a tenth of the size, and the replay should be kept.
 
 The maps as 3D levels come from heat3d-r6-maps, part of the same program.
 
@@ -39,6 +47,9 @@ options:
   --game GAME    your game folder: read its MatchReplay folder (or set HEAT3D_R6_GAME)
   -o, --out OUT
   --loose        keep the separate files instead of a .3dheat
+  --again        the inputs are matches converted before (.3dheat, or folders of
+                 them): convert them again from the data they kept, without the replay
+  --no-packets   do not keep the recording's own data in the match
   --version      show program's version number and exit
 ```
 

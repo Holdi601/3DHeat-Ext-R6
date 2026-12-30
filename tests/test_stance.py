@@ -96,6 +96,25 @@ def test_no_stance_where_the_recording_has_none(tmp_path):
     assert stance.read(r, set(BODIES)) == {}
 
 
+def test_a_stray_id_does_not_decide(monkeypatch):
+    """An id that leads to other fields, tried first and scoring as high, once turned standing into crouched."""
+    ids = [b"\x80\x3f\x9a\x99", b"aaaa", b"bbbb", b"cccc"]
+    update = b"".join(i + bytes(12) for i in ids)
+    right = 90  # where the stance is in the update
+    monkeypatch.setattr(stance, "_anchors", lambda sample: [(i, False) for i in ids])
+    monkeypatch.setattr(stance, "_aligned", lambda sample, anchor, last: None)
+    monkeypatch.setattr(stance, "_look", lambda rows, anchor, last: (4, stance.Layout(
+        anchor, last, 20 if anchor == ids[0] else right - update.find(anchor), 0, 0)))
+    got = stance._candidates([update])
+    assert update.find(got.anchor) + got.blend == right
+
+
+def test_the_ids_come_in_one_order():
+    d = b"".join(bytes([k, k + 1, k + 2, k + 3]) + b"\x00" for k in range(1, 200, 5))
+    got = [a for a, _last in stance._anchors([d] * 50)]
+    assert got == sorted(got) and len(got) == stance.ANCHORS
+
+
 def test_words_and_fractions():
     assert [stance.name_of(x) for x in (0.0, 0.4, 0.6, 1.0, 1.6, 2.0)] == ["stand", "stand", "crouch", "crouch", "prone", "prone"]
     assert stance.name_of(float("nan")) == ""

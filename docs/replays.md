@@ -32,6 +32,17 @@ heat3d-r6-replay "D:\Downloads\tournament-day-1.zip" -o matches             # a 
 heat3d-r6-replay info "D:\Replays\Match-...\Match-...-R01.rec"              # what one round holds
 ```
 
+## A newer version, the replays gone
+
+```text
+heat3d-r6-replay --again matches -o matches-new
+```
+
+A converted match keeps the recording's own data, so a newer version can
+convert it again after the game has removed the replay. That makes the file
+nearly as big as the replay; `--no-packets` leaves it out (then keep the
+replays). Matches converted with 0.20 or older did not keep it.
+
 ## In the viewer
 
 1. Open the viewer and pick the `.3dheat` file (**One file…**), then **Load**.

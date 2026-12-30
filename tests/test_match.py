@@ -21,6 +21,7 @@ class _Rec:
     def __init__(self, snapshot: bytes, ticks: list[tuple[int, bytes]]):
         self.body = snapshot
         self.snapshot_end = len(snapshot)
+        self.marks: set[int] = set()
         self._at: list[tuple[int, int, int]] = []
         for tick, data in ticks:
             self._at.append((len(self.body), len(self.body) + len(data), tick))

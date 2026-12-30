@@ -308,6 +308,7 @@ def _anchors(rec: Rec) -> list[tuple[int, int, float]]:
                 left = struct.unpack_from("<I", body, k + 6)[0] / 1000 if k >= 0 else float(sec)
                 if sec < 100000 and (k < 0 or abs(left - sec) < 2):
                     raw.append((t, left))
+                    rec.marks.add(p)
             p = body.find(CLOCK, p + 4)
     raw.sort()
     out: list[tuple[int, int, float]] = []
@@ -386,6 +387,7 @@ def _feed(rec: Rec, by_event_id: dict[bytes, Player]) -> tuple[list[Event], str 
             size = body[q]
             q += 1
             tick = rec.tick_at(p)
+            rec.marks.add(p)
             if size == 0 and body[q : q + 5] == KILL:
                 fields = _fields(body, q, q + 600)
                 killer, q = _string(body, q + 5)
@@ -418,6 +420,7 @@ def _feed(rec: Rec, by_event_id: dict[bytes, Player]) -> tuple[list[Event], str 
         tick = rec.tick_at(p)
         if left is not None and tick is not None and math.isfinite(left):
             pl = by_event_id.get(body[q + 34 : q + 38])
+            rec.marks.add(p)
             timers.append(TimerPacket(tick, left, pl.name if pl is not None else None, clock_at(p)))
         p = body.find(DEFUSER, p + 5)
     rec._timers = timers  # type: ignore[attr-defined]
@@ -724,6 +727,7 @@ def _reinforcements(rec: Rec, players: list[Player], tracks: dict, roles: dict[i
         tick = rec.tick_at(m.start())
         if tick is None or m.end() + 4 > len(b):
             continue
+        rec.marks.add(m.start())
         series.setdefault(m.group(1), []).append((tick, struct.unpack_from("<I", b, m.end())[0]))
     deaths: dict[str, int] = {}
     for e in events:

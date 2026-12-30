@@ -148,6 +148,7 @@ def read(rec: Rec, action_tick: int | None) -> dict[str, Loadout]:
                     owner.items = mine
                     owner.held += mine
                 last = q
+                rec.marks.add(q)
             q = b.find(OPERATOR, q + 5, blk.end)
     return out
 

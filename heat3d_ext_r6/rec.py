@@ -78,6 +78,8 @@ class Rec:
     snapshot_end: int = 0
     packet_head: int = 12  # object stream packet head: 12 bytes (Y10 on), 10 (Y9)
     _starts: list[int] = field(default_factory=list, repr=False)
+    broken: int = 0  # compressed frames that did not unpack, or not to their end
+    marks: set[int] = field(default_factory=set, repr=False)  # body offsets the readers took something from (`keep.py`)
 
     def code(self) -> int:
         try:
@@ -100,22 +102,25 @@ class Rec:
         return self.blocks[i].section
 
 
-def _decompress_frames(data: bytes, start: int) -> tuple[bytes, int]:
+def _decompress_frames(data: bytes, start: int) -> tuple[bytes, int, int]:
+    """(the frames joined, how many, how many did not unpack to their end)"""
     out = bytearray()
     d = zstandard.ZstdDecompressor()
     pos = data.find(ZSTD, start)
-    n = 0
+    n = broken = 0
     while pos != -1:
         obj = d.decompressobj()
         try:
             out += obj.decompress(data[pos:])
         except zstandard.ZstdError:
+            broken += 1
             pos = data.find(ZSTD, pos + 4)
             continue
         n += 1
+        broken += not obj.eof
         used = len(data) - pos - len(obj.unused_data)
         pos = data.find(ZSTD, pos + max(used, 4))
-    return bytes(out), n
+    return bytes(out), n, broken
 
 
 def _strings(buf: bytes, start: int, stop: int) -> tuple[list[str], int]:
@@ -233,10 +238,10 @@ def read(path: str | Path) -> Rec:
         if first < 0:
             raise RecError("no compressed data")
         props, players, gm, _ = _header(data, first)
-        body, frames = _decompress_frames(data, first)
+        body, frames, broken = _decompress_frames(data, first)
         chunked = True
     elif data[:4] == ZSTD:
-        body, frames = _decompress_frames(data, 0)
+        body, frames, broken = _decompress_frames(data, 0)
         if body[:7] != MAGIC:
             raise RecError("not a dissect replay")
         props, players, gm, end = _header(body, min(len(body), 2_000_000))
@@ -244,7 +249,7 @@ def read(path: str | Path) -> Rec:
         chunked = False
     else:
         raise RecError("not a dissect replay")
-    rec = Rec(path, props, players, gm, body, chunked, frames)
+    rec = Rec(path, props, players, gm, body, chunked, frames, broken=broken)
     try:
         start, rec.packet_head = _first_section(body)
     except RecError:

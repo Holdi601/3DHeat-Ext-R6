@@ -90,6 +90,7 @@ def read(rec: Rec) -> list[Impact]:
                 nx = 2 * (qx * qz + qw * qy)
                 ny = 2 * (qy * qz - qw * qx)
                 nz = 1 - 2 * (qx * qx + qy * qy)
+                rec.marks.add(p)
                 out.append(Impact(tick, surface, kind, x, y, z, nx, ny, nz, sx if math.isfinite(sx) else float("nan")))
         p = b.find(ONES, p + 16, s.end)
     return out

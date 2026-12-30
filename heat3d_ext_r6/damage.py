@@ -250,10 +250,12 @@ def read(rec: Rec) -> tuple[list[Hit], list[Fitted]]:
                 place = _place(body, at + 16, at + 28) if aux and size >= 44 else None
                 if place:
                     places[(aux << 32) | obj] = place
+                    rec.marks.add(at)
                 continue
             if head == CREATE:
                 if not aux and size >= 16:
                     mark = body.find(TYPE_MARK, at, at + size - 11)
+                    rec.marks.add(at)
                     born[obj] = (block.tick, struct.unpack_from("<Q", body, mark + 4)[0] if mark >= 0 else 0)
                     spot.pop(obj, None)
                 continue
@@ -266,8 +268,10 @@ def read(rec: Rec) -> tuple[list[Hit], list[Fitted]]:
                     place = _place(body, at + 6, at + 22)
                     if place:
                         places[entity] = place
-                if entity in places:
-                    add(_strike(block.tick, entity, places[entity], _damage(body[at : at + size])))
+                        rec.marks.add(at)
+                if entity in places and (found := _strike(block.tick, entity, places[entity], _damage(body[at : at + size]))):
+                    rec.marks.add(at)
+                    add(found)
                 continue
             if obj in begun and component == 0x1F and size >= 46:
                 place = _place(body, at + 6, at + 22)
@@ -276,8 +280,9 @@ def read(rec: Rec) -> tuple[list[Hit], list[Fitted]]:
                     spot[obj] = place
                     fitted[obj] = Fitted(block.tick, block.tick, 0, obj, kind, *place[0], place[1], extent, standing=True)
             if obj in fitted:
-                if obj in spot:
-                    add(_strike(block.tick, fitted[obj].entity, spot[obj], _damage(body[at : at + size]), obj))
+                if obj in spot and (found := _strike(block.tick, fitted[obj].entity, spot[obj], _damage(body[at : at + size]), obj)):
+                    rec.marks.add(at)
+                    add(found)
                 continue
             # A placed object: its place where a packet has one (once on its slot, the packets are relative to that),
             # then the slot it was put on (always the last field).
@@ -295,6 +300,7 @@ def read(rec: Rec) -> tuple[list[Hit], list[Fitted]]:
                 if slot >> 32 and not slot >> 48 and block.tick - tick >= FIT_TICKS and obj in spot:
                     (x, y, z), q = spot[obj]
                     kind, extent = TYPES.get(type_id, ("", None))
+                    rec.marks.add(at)
                     fitted[obj] = Fitted(block.tick, tick, slot, obj, kind, x, y, z, q, extent)
     return hits, sorted(fitted.values(), key=lambda f: f.tick)
 

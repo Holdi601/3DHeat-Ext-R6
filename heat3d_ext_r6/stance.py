@@ -40,6 +40,8 @@ REACH = 640
 AGREE = 0.93
 #: At least this many ids are tried.
 ANCHORS = 24
+#: Enough ids that lead to one place to stop looking.
+AGREED = 6
 
 NAMES = ("stand", "crouch", "prone")
 
@@ -94,7 +96,7 @@ def _updates(rec: Rec, bodies: set[int]):
             continue
         for obj, _aux, q, size in packets(rec, blk):
             if obj in bodies and size > 300 and b[q : q + 4] == UPDATE:
-                yield obj, blk.tick, b[q : q + size]
+                yield obj, blk.tick, b[q : q + size], q
 
 
 def _anchors(sample: list[bytes]) -> list[tuple[bytes, bool]]:
@@ -106,7 +108,8 @@ def _anchors(sample: list[bytes]) -> list[tuple[bytes, bool]]:
         seen.update({d[i : i + 4] for i in full.tolist()})
     need = 0.97 * len(sample[:: max(1, len(sample) // 40)])
     out: list[tuple[bytes, bool]] = []
-    for a, n in seen.most_common(400):
+    # Ties in the bytes' own order: the same recording gives the same result every time.
+    for a, n in sorted(seen.items(), key=lambda x: (-x[1], x[0]))[:400]:
         if n < need or a == UPDATE:
             continue
         if sum(a in d for d in sample) >= 0.97 * len(sample):
@@ -179,19 +182,30 @@ def _look(rows: np.ndarray, anchor: bytes, last: bool) -> tuple[int, Layout] | N
 
 
 def _candidates(sample: list[bytes]) -> Layout | None:
-    best: tuple[int, Layout] | None = None
+    """
+    The fields most ids agree on. A stray id (bytes that are part of a float) can stand at one distance from other
+    fields that look alike and say crouched for standing: few name that place, nearly all name the right one.
+    """
+    d = sample[len(sample) // 2]
+    ids: dict[int, set[bytes]] = {}  # the stance's place in one update -> the ids that lead there
+    best: dict[int, tuple[int, Layout]] = {}
     for anchor, last in _anchors(sample):
-        got = _look(_aligned(sample, anchor, last), anchor, last)
-        if got and (best is None or got[0] > best[0]):
-            best = got
-            if got[0] == 4:
-                break
-    return best[1] if best else None
+        k = d.rfind(anchor) if last else d.find(anchor)
+        got = _look(_aligned(sample, anchor, last), anchor, last) if k >= 0 else None
+        if not got:
+            continue
+        place = k + got[1].blend
+        ids.setdefault(place, set()).add(anchor)
+        if place not in best or got[0] > best[place][0]:
+            best[place] = got
+        if best[place][0] == 4 and len(ids[place]) >= AGREED and len(ids[place]) > sum(map(len, ids.values())) / 2:
+            break
+    return best[max(best, key=lambda p: (len(ids[p]), best[p][0], -p))][1] if best else None
 
 
 def find(rec: Rec, bodies: set[int]) -> Layout | None:
     """Where this recording's body updates hold the stance and the lean; None where they are not to be found."""
-    every = [d for _o, _t, d in _updates(rec, bodies)]
+    every = [d for _o, _t, d, _q in _updates(rec, bodies)]
     if len(every) < 200:
         return None
     return _candidates(every[:: max(1, len(every) // SAMPLE)])
@@ -204,7 +218,7 @@ def read(rec: Rec, bodies: set[int], layout: Layout | None = None) -> dict[int, 
     if layout is None:
         return out
     good = bad = 0
-    for obj, tick, d in _updates(rec, bodies):
+    for obj, tick, d, q in _updates(rec, bodies):
         k = d.rfind(layout.anchor) if layout.last else d.find(layout.anchor)
         p = k + layout.blend
         if k < 0 or p < 0 or p + 4 > len(d):
@@ -214,6 +228,7 @@ def read(rec: Rec, bodies: set[int], layout: Layout | None = None) -> dict[int, 
             bad += 1
             continue
         good += 1
+        rec.marks.add(q)
         lean = aim = float("nan")
         if layout.aim is not None and 0 <= k + layout.aim <= len(d) - 4:
             v = float(np.frombuffer(d, "<f4", 1, k + layout.aim)[0])
