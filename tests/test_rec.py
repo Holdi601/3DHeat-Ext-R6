@@ -26,17 +26,17 @@ def _header() -> bytes:
     return b"dissect\x00\x02\x00" + _s("UNKNOWN") + b"".join(_s(x) for x in kv)
 
 
-def _body() -> bytes:
+def _body(ticks: int = 2) -> bytes:
     # Snapshot region, then one section of two ticks, each with one positioned object.
     head = b"\x00" * 64
     sec = bytes(8) + struct.pack("<II", 1, 2) + bytes(17)
     blocks = b""
-    for tick, x in ((1, 1.0), (2, 2.0)):
+    for tick, x in ((k, float(k)) for k in range(1, ticks + 1)):
         data = b"\x60\x73\x85\xfe\xb8\x03" + struct.pack("<3f", x, 5.0, 1.0) + bytes(24)
         pkt = struct.pack("<III", 0xF0190001, 0, len(data)) + data
         payload = struct.pack("<H", 1) + pkt
         blocks += struct.pack("<III", tick, len(payload), 0) + payload
-    blocks += struct.pack("<III", 3, 0, 0)
+    blocks += struct.pack("<III", ticks + 1, 0, 0)
     return head + sec + blocks
 
 
@@ -52,6 +52,17 @@ def test_synthetic(tmp_path):
     rd = rnd.read_round(r)
     assert rd.map == "Clubhouse"
     assert [t[1] for t in rd.tracks[0xF0190001]] == [1.0, 2.0]
+
+
+def test_the_round_ends_with_its_streams(tmp_path):
+    """Bytes that fit a section's layout but not the round's time (a 2024 recording: its end 455 days on)."""
+    stray = bytes(8) + struct.pack("<II", 1, 2) + bytes(17)
+    stray += struct.pack("<III", 0, 4, 0) + bytes(4) + struct.pack("<III", 3557905847, 4, 0) + bytes(4)
+    f = tmp_path / "Match-R01.rec"
+    f.write_bytes(_header() + zstandard.ZstdCompressor().compress(_body(3) + stray))
+    r = rec.read(f)
+    assert [s.blocks for s in r.sections] == [4, 2]  # kept with the rest (`keep.py`)
+    assert r.end_tick == 3
 
 
 # Real replays only where R6_REPLAYS names a folder of them (never part of the repository).

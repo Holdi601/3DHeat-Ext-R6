@@ -64,6 +64,10 @@ class Section:
     last_tick: int | None
 
 
+#: The streams of a round end within an hour of ticks (30 a second) of each other.
+TICK_JUMP = 30 * 3600
+
+
 @dataclass
 class Rec:
     path: Path
@@ -86,6 +90,13 @@ class Rec:
             return int(self.header.get("code", "0"))
         except ValueError:
             return 0
+
+    @property
+    def end_tick(self) -> int:
+        """The round's last tick: of the object stream and those that run beside it, not of the few bytes some
+        recordings end with, which fit a block's layout and give ticks more than a year on."""
+        first = self.sections[0].last_tick or 0 if self.sections else 0
+        return max((b.tick for b in self.blocks if b.tick <= first + TICK_JUMP), default=0)
 
     def tick_at(self, offset: int) -> int | None:
         """The tick of the block holding a body offset; None in the snapshot region."""

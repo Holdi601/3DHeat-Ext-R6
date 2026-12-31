@@ -599,7 +599,7 @@ def _rows(r: Round, number: int, offset: float, match: str,
             track=track_name.get(fx.object, ""), gadget=label(u.item)[0], callout=callout_near(fx.x, fx.y, fx.z),
             detail=json.dumps({"effect": fx.kind, **({"radius": fx.radius} if fx.radius else {})}))
 
-    end_tick = max((b.tick for b in r.rec.blocks), default=0)
+    end_tick = r.rec.end_tick
     # The round ends at its last kill, defuse or plant's detonation, else when the clock runs out.
     decisive = [e.tick for e in r.events if e.tick is not None and e.kind in ("kill", "death", "defuse")]
     round_end = max(decisive) if decisive and r.win_condition in ("eliminated", "defuser disabled") else end_tick
@@ -701,7 +701,7 @@ def recorder(r: Round) -> dict[str, str]:
 def _round_doc(r: Round, number: int, offset: float) -> dict[str, Any]:
     names = _team_names(r)
     h = r.rec.header
-    end_tick = max((b.tick for b in r.rec.blocks), default=0)
+    end_tick = r.rec.end_tick
     return {
         "round": number,
         "file": r.rec.path.name,
@@ -776,7 +776,7 @@ def write(rounds: list[Round], folder: str | Path, skipped: list[str] | None = N
             alle.setdefault(k, []).extend(v)
         docs.append(_round_doc(r, number, offset))
         level.append(level_changes(r, number, offset))
-        end_tick = max((b.tick for b in r.rec.blocks), default=0)
+        end_tick = r.rec.end_tick
         if r.site:
             played.append((r.site, number, offset, offset + (r.seconds(end_tick) or 0.0)))
         offset += (r.seconds(end_tick) or 0.0) + 5.0

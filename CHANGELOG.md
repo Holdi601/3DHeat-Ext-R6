@@ -16,6 +16,8 @@
 - Operator models: the crawling movement says how fast it crawls (0.22 m a second), so it is played as fast as the
   operator moves.
 - `recorder` in the match document: the player whose own recording this is, by the name in the rows.
+- A round's end is no longer put more than a year on, and with it every round after it, by stray bytes at the end of
+  some recordings (seen in a 2024 match).
 - Round files that cannot be read are listed in the document (`skipped_files`) and make the match incomplete.
 - Plaster chips the game's way: a chipped two-layer material (plaster or paint over brick) also writes its chip
   mask as an `extras.layers` entry `{"slot": -1, "role": "mask", "shapes": 1}`. A viewer that reads it lets the

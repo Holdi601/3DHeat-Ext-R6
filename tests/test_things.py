@@ -105,7 +105,7 @@ def test_a_gadgets_rows():
     gas = _of("Remote Gas Grenade")
     p = Player("a", 0, operator="Smoke", item_objects=[(5, gas)], objects={1: "operator", 2: "gadget"})
     at = lambda *rows: [(t, x, y, z, 0.0, 0, 0) for t, x, y, z in rows]
-    rec = SimpleNamespace(header={}, sections=[], body=b"", blocks=[SimpleNamespace(tick=4000, seconds=0.0)])
+    rec = SimpleNamespace(header={}, sections=[], body=b"", blocks=[SimpleNamespace(tick=4000, seconds=0.0)], end_tick=4000)
     tracks = {1: at((0, 0, 0, 0), (3000, 0, 0, 0)), 2: at((600, 0, 0, 1), (660, 4, 0, 0), (700, 4, 0, 0)), 3: at((760, 4, 0, 0))}
     r = Round(rec=rec, number=1, map="M", mode="Bomb", version="", players=[p], tracks=tracks, anchors=[(0, 0, 45.0)],
               events=[], site="", roles={0: "defense", 1: "attack"}, winner=0, win_condition="", action_tick=0)
