@@ -94,11 +94,11 @@ def convert(files: list[Path], out: Path, loose: bool = False, packets: bool = T
 def again(path: Path, out: Path, loose: bool = False) -> Path:
     """A converted match once more, from the recording's data it kept."""
     recs, skipped = keep.rebuild(path)
-    return _write([read_round(r) for r in recs], out, loose, True, skipped)
+    return _write([read_round(r) for r in recs], out, loose, True, skipped, must_keep=True)
 
 
-def _write(rounds: list, out: Path, loose: bool, packets: bool, skipped: list[str]) -> Path:
-    data = output.write(rounds, out, skipped, packets)
+def _write(rounds: list, out: Path, loose: bool, packets: bool, skipped: list[str], must_keep: bool = False) -> Path:
+    data = output.write(rounds, out, skipped, packets, must_keep)
     if loose:
         return settle(data, out, "r6")[0]
     first = rounds[0]

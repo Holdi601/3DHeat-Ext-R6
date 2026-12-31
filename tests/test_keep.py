@@ -6,10 +6,11 @@ import struct
 from types import SimpleNamespace
 
 import pyarrow.parquet as pq
+import pytest
 import zstandard
 from test_units import DRONE, PEST, SHOCK, _full, _header, _packet, _s
 
-from heat3d_ext_r6 import keep, rec
+from heat3d_ext_r6 import cli, keep, output, rec
 from heat3d_ext_r6 import heat3d_check
 
 PROFILE = "0a1b2c3d-1111-2222-3333-0123456789ab"
@@ -94,3 +95,34 @@ def test_a_copy_that_differs_is_not_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(keep, "_body", lambda t, head: b"")
     path = tmp_path / "m.packets.parquet"
     assert keep.write([_round(tmp_path)], path, "m") is False and not path.exists()
+
+
+def test_a_last_copy_is_never_written_over_by_one_that_lost_it(tmp_path, monkeypatch):
+    """`--again` into the folder the match lies in: the converted match is then the only place the recording is."""
+    r = _round(tmp_path)
+    for k, v in {"map": "House", "mode": "Bomb", "site": None}.items():
+        setattr(r, k, v)
+    r.seconds = lambda tick: 1.0
+    monkeypatch.setattr(output, "_rows", lambda *a: ({}, {}, {}))
+    monkeypatch.setattr(output, "_round_doc", lambda *a: {})
+    monkeypatch.setattr(output, "level_changes", lambda *a: {"changes": []})
+    monkeypatch.setattr(output, "match_name", lambda rounds: "m")
+    monkeypatch.setattr(keep, "_body", lambda t, head: b"")  # a version that cuts the recording another way
+    with pytest.raises(ValueError, match="stays as it is"):
+        output.write([r], tmp_path, [], True, must_keep=True)
+    assert not list(tmp_path.glob("m.*"))
+
+
+def test_converting_again_asks_for_that(tmp_path, monkeypatch):
+    asked = {}
+    monkeypatch.setattr(keep, "rebuild", lambda path: (["round"], []))
+    monkeypatch.setattr(cli, "read_round", lambda rec: rec)
+
+    def write(rounds, out, skipped, packets, must_keep=False):
+        asked.update(packets=packets, must_keep=must_keep)
+        raise ValueError("stop here")
+
+    monkeypatch.setattr(output, "write", write)
+    with pytest.raises(ValueError, match="stop here"):
+        cli.again(tmp_path / "m.3dheat", tmp_path)
+    assert asked == {"packets": True, "must_keep": True}

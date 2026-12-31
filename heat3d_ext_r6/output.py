@@ -741,10 +741,13 @@ def _round_doc(r: Round, number: int, offset: float) -> dict[str, Any]:
     }
 
 
-def write(rounds: list[Round], folder: str | Path, skipped: list[str] | None = None, packets: bool = True) -> Path:
+def write(rounds: list[Round], folder: str | Path, skipped: list[str] | None = None, packets: bool = True,
+          must_keep: bool = False) -> Path:
     """
     `<match>.parquet`, `<match>.match.json`, `<match>.entities.parquet`, `<match>.packets.parquet` in `folder`;
-    `skipped`: round files not read; `packets` off: the recording's own data is not kept (`keep.py`).
+    `skipped`: round files not read; `packets` off: the recording's own data is not kept (`keep.py`);
+    `must_keep`: the rounds come from what a match kept, maybe the last copy: ValueError, and nothing written over it,
+    where that data does not come out whole again.
     """
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -780,6 +783,9 @@ def write(rounds: list[Round], folder: str | Path, skipped: list[str] | None = N
         if r.site:
             played.append((r.site, number, offset, offset + (r.seconds(end_tick) or 0.0)))
         offset += (r.seconds(end_tick) or 0.0) + 5.0
+    kept = packets and keep.write(rounds, folder / f"{name}.packets.parquet", name)
+    if must_keep and not kept:
+        raise ValueError("the recording it holds would be lost; the match stays as it is")
     data = folder / f"{name}.parquet"
     tab = table(allc)
     if alle.get("tick"):
@@ -802,7 +808,6 @@ def write(rounds: list[Round], folder: str | Path, skipped: list[str] | None = N
         mtype = game.MATCH_TYPES.get(int(h.get("matchtype", "0")))
     except ValueError:
         mtype = None
-    kept = packets and keep.write(rounds, folder / f"{name}.packets.parquet", name)
     doc = {
         "format": "heat3d-r6-replay-match",
         "version": 1,
