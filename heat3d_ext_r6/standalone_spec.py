@@ -140,7 +140,7 @@ SPEC = Spec(
         "replays", "Convert Match Replays",
         [Input("src", "Folder with match replays (MatchReplay in your game folder)", "folder", default=_replays),
          Input("out", "Where the matches go", "folder",
-               default=lambda levels: str(paths.data_dir() / "matches" / "r6siege"))],
+               default=lambda levels: str(paths.converted_dir("r6")))],
         lambda v, levels: ["heat3d-r6-replay", v["src"], "-o", v["out"]],
         help="each match becomes one .3dheat file the viewer opens; build its map in the maps tab to see the building under it",
     )],

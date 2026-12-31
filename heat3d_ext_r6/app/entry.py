@@ -29,7 +29,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import guard, paths, update
+from . import guard, hidden, paths, update
 from .manifest import CONTENT, STATES, BrokenOutput, Manifest, broken_outputs, game_status, item_diff
 from .spec import Spec, game_folders, standard_checks
 
@@ -405,10 +405,16 @@ def _console_streams(cli: bool) -> None:
 def main(spec: Spec, argv: list[str] | None = None, apply_source=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     _console_streams(cli=bool(argv))
+    if os.environ.get(hidden.ENV):  # started by a test: no window of it on the user's screen
+        hidden.use()
     if "--auto-update" in argv:
         argv.remove("--auto-update")
         update.AUTO_THIS_RUN = True
     t = target(spec, apply_source)
+    if argv[:1] not in (["--version"], ["-V"]):
+        went = update.arrived(t, runs=bool(argv))
+        if went and argv:  # the window says it itself, once it is open
+            print(went, file=sys.stderr)
     if not argv:
         from . import gui
 
@@ -438,7 +444,7 @@ def main(spec: Spec, argv: list[str] | None = None, apply_source=None) -> int:
             print(f"{spec.name} {spec.version} is the newest published version.")
             return 0
         print(update.notice(t, r))
-        if not update.auto_enabled(spec.id):
+        if not update.auto_wanted(spec.id, r.version):
             try:
                 if input("Update now? [y/N] ").strip().lower() not in ("y", "yes", "j", "ja"):
                     return 0
@@ -447,7 +453,7 @@ def main(spec: Spec, argv: list[str] | None = None, apply_source=None) -> int:
         try:
             print(update.apply(t, r))
         except RuntimeError as e:
-            print(f"update not applied: {e}", file=sys.stderr)
+            print(f"Not updated: {e}", file=sys.stderr)
             return 1
         return 0
     if head == "status":
