@@ -2,15 +2,20 @@
 
 ## 0.20.0
 
-**On Windows, and you use this program on its own (without the 3DHeat app)? Please download this version once by hand.**
-Versions before this one close when they try to update themselves, and stay the old version.
+- **Maps look like the game's.** Walls, floors and props have their pictures and colours, windows are glass, and
+  walls that are not there in the game are gone. Extract your maps again to get this.
+- **See gadgets and abilities in use.** Who used what, where it flew and landed, and when it was gone. Convert older
+  matches again to get it.
+- **Barricades, reinforcements and holes are in the match.** You see which wall was opened, where, when and by whom.
+- **Operators look and move like in the game.** They stand, crouch, lie and lean as in the replay.
+- **Left and right are no longer swapped, and rounds follow each other as played.** In some recordings every later
+  round was put a year on. Older matches and maps are turned by 3DHeat itself.
+- **Coming from 0.19.0 or older:** updating inside the old program does not work on Windows. Close it, click the
+  file that ends in `windows-x64.zip` under **Assets** on this page, unpack it into a new folder and start it from
+  there. Your settings stay. You do this only once: after that, updates install themselves. If you use the 3DHeat
+  app, it updates its tools for you.
 
-1. Close the program.
-2. Under **Assets** below, click the file that ends in `windows-x64.zip`.
-3. Unpack it into a new folder and start the program from there. Your settings stay; the old folder can go.
-
-You only do this once: from this version on, the program's own update works. Tools you installed in the 3DHeat app are
-updated by the app; there is nothing to do.
+### Details
 
 - Every conversion checks itself: are all people of the replay there, inside the map, moving at a plausible speed,
   for the whole length, with their kills and the winner? The answer, `good` or `incomplete` with the reason, is in the
@@ -106,6 +111,7 @@ updated by the app; there is nothing to do.
   and no longer holds the PC up while it runs.
 - Converted matches go to the 3DHeat library's own folder for the game by default, so they show up in the Library by
   themselves. Matches converted before stay where they are.
+- Everything since 0.13.0 is in this version too; the changes of 0.14.0 to 0.19.0 are listed in `CHANGELOG.md`.
 
 ## 0.19.0
 

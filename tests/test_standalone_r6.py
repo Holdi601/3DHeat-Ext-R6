@@ -51,7 +51,7 @@ def test_task_reads_the_chosen_folder(tmp_path):
     src, out = task.inputs
     levels = tmp_path / "levels"
     assert src.default(levels) == str(g / "MatchReplay")
-    assert out.default(levels) == str(paths.data_dir() / "matches" / "r6siege")
+    assert out.default(levels) == str(paths.converted_dir("r6"))
     argv = task.argv({"src": src.default(levels), "out": "o"}, levels)
     assert argv == ["heat3d-r6-replay", str(g / "MatchReplay"), "-o", "o"]
     assert argv[0] in standalone_spec.SPEC.tools
